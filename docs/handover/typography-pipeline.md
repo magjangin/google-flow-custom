@@ -1,0 +1,110 @@
+# Google Flow Custom — 타이포그래피 & 이미지 참조 파이프라인
+
+> 상위 허브 문서: [AGENTS.md](../../AGENTS.md)  
+> 이 문서는 `AGENTS.md` 분량 경량화를 위해 원문을 손실 없이 분리한 상세 문서입니다.
+
+---
+
+## 4. 합성 품질 이슈 및 Image-to-Image 참조 필수 원칙
+- **문제 진단:** Text-to-Image(순수 텍스트 프롬프트)만 주입할 경우 모델이 텍스트 설명만 보고 캐릭터를 처음부터 다시 그려 원작의 고유 선화·그림체·채색 스타일이 왜곡되는 이질감 발생.
+- **해결 방안:** 기준 이미지와 대상 썸네일 2장을 **Flow 프로젝트의 '미디어 업로드(소재 추가)'로 등록**한 뒤 참조 소재로 지정하여 생성해야 1:1 원화 보존 품질 달성 가능.
+- **MCP 지원:** `flow_upload_media` 도구를 통해 CDP DataTransfer 드래그앤드롭 이벤트로 Flow 웹 화면에 로컬 이미지 2장을 직접 업로드하고 프롬프트 참조로 연결 가능.
+
+## 5. 썸네일 알잘딱 타이포그래피 & 멀티모달 테마 추론 파이프라인 (2026-11-25 실측 정립)
+- **추론 및 제안 4단계 워크플로:**
+  1. **멀티모달 시각 분석:** 합성된 캐릭터와 배경의 시각적 요소(캐릭터 외형, 복장, 소품, 배경 테마 등)를 자체 시각 역량으로 정밀 분석.
+  2. **지식/웹 검색 기반 곡명 및 테마 연동:** 해당 캐릭터/장면과 가장 긴밀하게 연결되는 보컬로이드/동방/서브컬처 곡명 및 메인 모티브(예: 테트리스 블록, 토끼, 사과, 최면 나선, 별 등)를 웹 검색 및 지식 기반으로 탐색/매칭.
+  3. **사용자 추론 과정 공개 & 선택 제안:**
+     > *"이 이미지의 캐릭터(예: 중독성 있는 아케이드/테트리스 모티브)와 배경을 분석한 결과, 곡명은 **[TETORIS]**로 추론됩니다.*
+     > *타이포그래피는 8비트 아케이드 레트로 블록 폰트에 **네거티브 스페이스로 글자(O, R 등) 속에 테트로미노 블록 실루엣**을 음각하고, 하단에 `CUSTOM CHART`를 배치하는 알잘딱 디자인을 추천합니다. 이렇게 제작해 드릴까요?"*
+  4. **`flow_generate_typography` 도구 호출:** 사용자가 확인/승인하면 테마에 최적화된 프롬프트로 100% 원본 유지 상태에서 타이포그래피 생성.
+- **표준 레이아웃:** 16:9 와이드 기준 **하단 중앙 와이드 2단 배치 (`placement: "lower wide center foreground across the bottom"`)**.
+  - **1열 (메인 타이틀):** 곡명/작품명 (예: `BAD APPLE`, `TETORIS`, `뮤즈 대시 2`) - 테마 질감 폰트 + 테마 네온 아우터 글로우 + 2중 외곽선 스트로크 + 엠보싱 음영.
+  - **2열 (서브 타이틀):** `CUSTOM CHART` (화영왕 채널 커스텀 차트 아이덴티티) - 하단에 컴팩트 볼드로 안착.
+  - **네거티브 스페이스 음각 (알잘딱 센스):** `A`, `P`, `B`, `O`, `R` (영문) 또는 `ㅇ`, `ㅁ`, `ㅂ`, `ㅍ`, `ㅎ`, `0`, `2`, `8` (한글/숫자) 등 닫힌 루프(카운터 공간) 내부에 곡의 핵심 모티브(사과, 테트로미노 블록, 토끼 실루엣 등)를 음각으로 정교하게 렌더링.
+
+## 6. 한국어(한글) 타이포그래피 글자 왜곡 방지 및 철자 100% 일치 강화 파이프라인 (2026-11-27 추가)
+- **배경 및 문제:** AI 생성 모델(Imagen 3, Nano Banana 등)은 영어 텍스트에 비해 한글 텍스트 생성 시 자모 분리, 엉뚱한 한글 글자 치환, 한자/가나 변형, 외계어 글리프 생성(Hallucination)이 잦음.
+- **강화 프롬프트 전략:**
+  1. **정확한 음절 분해 명시:** `EXACT KOREAN HANGUL TEXT: "${title}" (Exact syllables: [ 뮤 - 즈 - 대 - 시 - 2 ])`.
+  2. **오탈자 / 유사 글자 치환 / 외계어 원천 금지 (Zero Tolerance):**
+     `CRITICAL HANGUL TEXT ACCURACY & TYPOGRAPHY INSTRUCTIONS: Absolutely DO NOT misspell, alter, add, or drop any Korean syllable blocks, consonants, or vowels. Absolutely DO NOT substitute with different Korean letters, do NOT use Chinese hanzi or Japanese kanji/kana, and do NOT produce pseudo-Hangul or distorted alien glyphs.`
+  3. **서체 스타일 정의:** 현대적인 K-pop / 리듬게임 그래픽 로고 디스플레이 서체 스타일(`bold modern Korean rhythm game / K-pop graphic display logo typeface`)로 지정하여 가독성과 글자 구조 보존을 극대화.
+  4. **한글 카운터 홀 음각(네거티브 스페이스) 배제 원칙 (실측 교훈):**
+     - Nano Banana에서 한글은 초성·중성·종성의 복합 결합 구조라 글자 구멍(카운터) 안에 꽃/별/아이콘을 넣으면 자음(`ㅇ`, `ㅁ`, `ㅂ` 등)의 획 형태가 뭉개지거나 다른 글자로 오인될 위험이 큼.
+     - 따라서 **한글 메인 타이틀에는 카운터 홀 음각 장식을 일절 배제(`PURE & UNCLUTTERED HANGUL COUNTERS: strictly avoid decorating inside ㅇ, ㅁ, ㅂ, ㅍ, ㅎ`)**하고 깨끗하고 굵은 솔리드 획 구조를 유지.
+     - 카운터 홀 네거티브 스페이스 심볼 음각은 단순 루프 구조인 **영문 알파벳(`A, P, B, O, R`)에 집중 적용**.
+  5. **언어 자동 판별 및 파라미터(`language: "auto" | "ko" | "en"`):** 기본 영문 환경을 유지하되, 한글이 포함되거나 사용자가 한국어를 명시 요청할 경우 즉시 한글 강화 파이프라인이 자동 발동.
+
+## 7. 타이포그래피 과대화 방지 및 적절한 크기(Scale) 자동 판단 파이프라인 (2026-11-27 추가)
+- **문제 진단:** 2~4글자 정도의 짧은 타이틀(예: `명일방주`, `TETORIS`)의 경우, 이미지 생성 모델이 화면 공간을 채우기 위해 타이포그래피를 과도하게 거대하게(화면의 40~50% 이상) 키워 캐릭터나 배경 일러스트를 가리는 문제 발생.
+- **해결 방안 (`sizeScale` 파라미터 및 자동 스케일링 지침):**
+  - **`auto` (기본값):** 화면 높이의 약 **12~16%**, 가로 너비 **30~35% 이내**의 아담하고 단정한 타이틀 로고 뱃지 크기로 엄격 절제.
+  - **캐릭터 안전 여백 (Clearance Buffer):** 좌우 캐릭터(포덴코의 얼굴/귀, 엘핀의 손)와 글자 사이에 넉넉한 빈 공간을 유지하도록 명시하여 침범 원천 방지.
+    - ⚠️ 2026-11-28부터 **얼굴만 보호, 몸은 겹쳐도 됨**으로 바뀜(17절).
+  - **명시적 옵션:** `compact` (10~14% 아담한 뱃지 크기), `balanced` (14~18% 표준 균형 크기), `large` (25~30% 대형 강조).
+  - **프롬프트 제약:** `PROPORTION & SIZE SCALE CONTROL: strictly around 12-16% height, at most 30-35% width, wide safety clearance buffer without crowding characters or faces.`
+
+## 8. 서브타이틀 영문 디자인 자율성 및 손글씨/모던 로고 대비 연출 (2026-11-27 추가)
+- **설계 의도:** 한글 메인 타이틀 아래 들어가는 영문 서브타이틀(예: `YOUR STAR`, `CUSTOM CHART`)은 한글의 무겁고 각진 헤드라인 스타일을 굳이 획일적으로 따라갈 필요가 없음.
+- **스타일 분리 및 영문 프리셋 복원:**
+  - **손글씨(Handwritten Script/Cursive) 또는 세련된 디자이너 브랜드 로고(Modern Branding Logo):** 묵직한 한글 헤드라인과 자연스러운 율동감/위계(Hierarchy)를 형성.
+  - **영문 카운터 루프 디테일 자유 활용:** 영문 알파벳의 닫힌 루프(`A, O, R, P, B, D`)에는 기존 영문 프리셋의 테마 심볼 음각 및 네온 림 글로우 효과를 그대로 자유롭게 적용 가능.
+  - **`subtitleStyle` 파라미터:** `auto` (영문 시 손글씨/로고 자유 연출), `handwritten` (필기체/브러시), `logo` (모던 로고), `matching` (메인 타이틀 볼드 폰트 매칭).
+
+## 10. 지니/판타지 테마 실측 및 사과 기본값 제거, 비비드 캔디 팝 & 요술 램프/골든 윙 스타일 정립 (2026-11-27 추가)
+- **사과 기본값 제거:** 초기 Bad Apple 모티브로 남아있던 `symbolIdea` 기본값(`apple silhouette`)으로 인해 지니/아라비안 테마 등 다른 곡에서도 사과가 음각되던 어색함 발견 → 곡 테마와 자연스럽게 어우러지는 범용 기본값(`sparkling starburst and diamond twinkle silhouettes`)으로 교체.
+- **카사네 테토 「승인해주세요 지니님 (APPROVE PLEASE, GENIE!)」 실측 교훈:**
+  - 사과 실루엣은 지니 곡의 캐릭터/설정과 무관하여 어색함.
+  - 글자 카운터(P, O, A) 속 음각은 반드시 곡의 시그니처 소품인 **요술 램프(Genie's Lamp)**와 **반짝이는 다이아몬드 별빛**으로 엄격 지정할 때 몰입감이 극대화됨.
+  - **비비드 캔디 팝 & 골든 윙 스타일의 압도적 선호:**
+    - 마젠타 핑크에서 카나리아 옐로우로 이어지는 3D 캔디 그라데이션 + 핫핑크 베벨 외곽선 + 황금빛 림라이트.
+    - 하단 `CUSTOM CHART`는 날개 달린 골든 윙 크레스트(중앙 자수정 보석 장식) 또는 딥 바이올렛 & 골드 스타 필(Pill) 배지로 구성할 때 아케이드 리듬게임 자켓 완성도가 최상에 도달함.
+
+## 11. 상단 최상단(High-Top) 헤드룸 밀어올림 및 단일 행(1줄) 슬림 가로 배치 파이프라인 (2026-11-27 추가)
+- **배경:** 모델에게 단순 `top`을 지시하면 캔버스 중앙부(Center)나 캐릭터 머리 바로 위까지 내려앉아 캐릭터 얼굴이나 머리를 압박하는 문제 발생.
+- ⚠️ 아래의 "머리·귀·어깨·모자 위 15-20% 여백" 지시는 2026-11-28에 **얼굴만 피하는 규칙(17절)**으로 완화됨. 상단 배치는 지금 `high upper headroom near the top border ..., above the characters' faces`.
+- **상단 배치 물리적 좌표 지침 정밀화:**
+  - 상단(`top`, `upper`, `high`) 지정 시 `very high upper top headroom strictly near the top ceiling border of the frame, well elevated high above any character heads, hair, ears, shoulders, or hats, keeping a generous empty vertical gap of at least 15-20% frame height above the characters`로 강제.
+- **단일 행(1줄) 가로 배치 (`singleLine: true`):**
+  - 여러 단어로 구성된 한글/영문 제목이 자동으로 2줄로 쪼개져 세로 높이를 차지하는 것을 원천 방지: `SINGLE HORIZONTAL LINE ARRANGEMENT: Render all syllables strictly across one continuous horizontal row without breaking or wrapping into two lines.`
+  - `sizeScale: "slim"` 지원: 캔버스 높이의 **6~9%** 수준으로 얇고 날렵한 수평 스트립 배너로 제한하여 캐릭터 얼굴과의 간섭을 100% 차단.
+
+## 14. 타이포그래피 위치·여백 지시 충돌 수정 (2026-11-28)
+- **증상:** Your Reality(DDLC 모니카) 썸네일에 하단 배치(기본값)로 생성했더니 타이틀이 가운데가 아니라 **왼쪽 아래 구석**에 붙음.
+- **원인 (`mcp/index.mjs` `handleFlowGenerateTypography`):**
+  1. 크기 문장 뒤에 붙는 여백 문장이 배치와 상관없이 항상 `"the title must remain strictly elevated high in the upper headroom"` → 하단 배치 문장과 정면 충돌.
+  2. 하단 배치 문장(`lower wide foreground across the bottom edge`)에 **가운데 정렬 지시가 없었음**.
+  3. `slim`/`singleLine` 크기 문장이 항상 `near the top border`.
+  4. 한글 감지 정규식 `[ㄱ-ㅎ|ㅏ-ㅣ|가-힣]` — 문자 클래스 안 `|`는 글자 그 자체라 제목에 `|`가 있으면 한글 모드로 오판.
+- **수정:** `placementInstruction`과 `clearanceInstruction`을 **같은 분기에서 함께** 만든다(상단=천장 쪽 / 하단=바닥 쪽·좌우 구석 금지 / 그 외=위치 문구 그대로). 여백 규칙 자체는 17절의 얼굴 보호 규칙으로 통일. 상·하단 모두 `horizontally centered on the frame's vertical center line` 명시. slim 문장도 배치 방향을 따름. 정규식은 `[ㄱ-ㅎㅏ-ㅣ가-힣]`.
+- **규칙:** 위치 관련 문장을 새로 넣을 때는 반드시 `isTopPlacement`/`isBottomPlacement` 분기 안에서 만들 것. 프롬프트 어딘가에 고정 방향 문장이 남으면 모델은 둘 중 하나를 임의로 고른다.
+- 도구 설명(스키마)의 `sizeScale` 숫자도 실제 코드 값(auto 12-16% / compact 10-14% / balanced 14-18% / large 25-30% / slim 6-9%)으로 맞춤.
+- **실측 확인 (2026-11-28):** 같은 원본·같은 인자로 다시 생성 → 수정 전 왼쪽 아래 구석이던 타이틀이 **하단 가운데**(좌우 여백 균형, 모니카 얼굴 아래)로 들어감. 다운로드 시 새 워터마크 감지가 `ai_only`로 캡슐만 지워 `Official Soundtrack` 보존. 결과: `Downloads\GoogleFlow_Downloads\YOUR_REALITY_타이포테스트_v2.png`.
+
+## 16. Claude Code 등록 · 타이포그래피 실행 절차 (2026-11-28 실측)
+- 등록(사용자 범위): `claude mcp add -s user google-flow-custom -- node "H:/source/repos/google flow custom/mcp/index.mjs"` → 새 세션부터 `mcp__google-flow-custom__*` 도구가 보임.
+- 워터마크 스크립트는 MCP가 PATH의 `python`으로 실행 → 그 Python에 `opencv-python`, `numpy` 필요.
+- 타이포그래피 순서(이미지 1장 기준):
+  1. `flow_launch` → `flow_status`로 로그인 확인 (`isLoginNeeded: false`)
+  2. 홈에서 `flow_click("새 프로젝트")` (또는 기존 프로젝트에서 `세션 기록 열기` → `button.create-session-button`으로 새 세션)
+  3. `flow_upload_media([원본])` → 업로드 % 표시가 끝날 때까지 대기
+  4. 소재 칩 붙이기: `button.add-menu-trigger` 클릭 → `.asset-list-viewport` 안의 `button.asset-item` 중 원본 이름을 클릭 → `.prompt-ingredient-bar .chip-image` 1개 확인.
+     - **함정:** `flow_click`(좌표 클릭)으로 트리거를 누르면 메뉴가 열렸다 바로 닫힐 때가 있다. `flow_eval`에서 `button.click()` 후 800ms 기다렸다가 항목을 누르는 쪽이 안정적.
+     - ⚠️ 2026-11-28 감사에서 원인 확인: 예전 `flow_click`은 좌표 클릭 **뒤에 JS `el.click()`을 또 보내** 한 번에 두 번 눌렀다(열기→닫기). 지금은 둘 중 하나만 보낸다(18절). 메뉴 트리거에 `flow_click`을 다시 써 봐도 되지만, 아직 이 메뉴로 실측하지는 않았다.
+  5. `flow_generate_typography(...)` (submit 기본 true) → 약 60~90초 생성
+  6. `flow_download_images({filename})` → 워터마크 제거 + 원본 삭제(기본). 결과는 Flow 기본 1376×768.
+- **실측 2 (드림모드, 한글 제목):** `title: "드림모드"`, `language: "ko"` → 철자 정확, 하단 가운데 배치 OK. 다만 타이틀 2줄 합이 화면 높이의 약 24%(규칙 12~16%)로 크게 나옴 — 크기는 모델이 완전히 지키지 않는 부분이라, 더 작게 원하면 `sizeScale: "compact"`를 쓸 것. 빨간 잠옷 캐릭터의 다리를 일부 가린 것은 17절 규칙상 허용(얼굴은 가리지 않음).
+- MCP 코드(`index.mjs`)를 고친 뒤 같은 세션에서 바로 확인하려면 `node index.mjs`를 직접 띄워 stdio JSON-RPC(`initialize` → `tools/call`)로 부르면 된다(앱의 CDP 9334에 그대로 붙음).
+
+## 17. 얼굴 보호 규칙 — 몸은 겹쳐도 되고 얼굴만 절대 가리지 않기 (2026-11-28 사용자 결정)
+- **배경:** 드림모드 테스트에서 타이틀이 캐릭터 다리를 일부 가렸는데, 사용자 판단은 "상체·하체 가리는 건 괜찮다. 얼굴을 가리면 안 된다."
+- **이전 규칙:** 하단은 "모든 캐릭터의 얼굴과 **상체** 아래", 상단은 "머리·머리카락·귀·**어깨**·모자 위 15-20% 여백", 마지막에 "캐릭터에 **닿지** 말 것" → 몸 전체를 피하라는 지시라 자리가 부족하고 정작 중요한 것(얼굴)이 묻힘.
+- **현재 규칙 (`mcp/index.mjs` `FACE_RULE` 상수, 모든 배치에 공통):**
+  > the title may freely overlap characters' bodies (torso, arms, hands, legs, clothing, or the ends of long hair), but it must NEVER cover, cross, or touch any character's face (forehead, eyes, nose, mouth, cheeks, chin). Every face must remain 100% fully visible with a clear gap around it.
+  - 하단: "바닥 쪽, 좌우 구석으로 밀리지 않기, 몸·다리와는 겹쳐도 됨" + FACE_RULE
+  - 상단: "천장 쪽, 얼굴 위, 모자·머리카락과는 겹쳐도 됨" + FACE_RULE
+  - 그 외(사용자 지정 위치 문구): FACE_RULE만
+  - 크기 문장 끝: "never ... touch any character's **face**" (예전 "touch the character")
+- **확인 방법:** `node mcp/scripts/check_typography_prompt.mjs` — Flow 없이 `handleFlowGenerateTypography` 함수만 떼어내(`handleFlowType`은 가짜로) 배치별 프롬프트의 위치·여백 문장을 출력해 비교. 프롬프트 규칙을 고친 뒤 항상 돌려 볼 것(크레딧 안 듦). 하단/상단/기타/slim+하단 4가지 모두 얼굴 규칙이 같은 문장으로 들어가고 방향 충돌 없음을 확인.
+- **규칙:** 여백·겹침 관련 문장을 새로 넣을 때는 `FACE_RULE`을 고치거나 거기에 이어 붙일 것. 배치 분기마다 따로 "피하라" 문장을 늘리지 말 것(충돌의 원인).
