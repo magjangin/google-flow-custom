@@ -478,8 +478,12 @@ async function handleFlowGenerateTypography(args) {
   const effectiveColor = (isAnimeMode && !args.themeColor) ? "sunny yellow-to-orange" : themeColor;
 
   // 글자 → 아이콘 치환 목록. 지정이 없으면 애니 모드에서 영문 닫힌 루프 글자 중 최대 2개를 자동 선택.
+  // symbolIdea에 "|" 또는 ";"로 여러 모티브를 주면(이미지 추론 결과 그대로) 고른 글자에 순서대로 하나씩 배정한다.
+  //   예: "a cute Jibanyan face | a Whisper ghost face" → CUSTOM의 O=지바냥, CHART의 A=위스퍼
+  const symbolList = String(symbolIdea).split(/\s*[|;]\s*/).filter(Boolean);
+  const symbolText = symbolList.join(" and ");
   const ICON_LETTER_PRIORITY = ["O", "A", "Q", "D", "B", "P", "R", "0", "8"];
-  const pickIconLetters = (text, icon, max = 2) => {
+  const pickIconLetters = (text, _icon, max = 2) => {
     const picks = [];
     const words = text.toUpperCase().split(/\s+/).filter(Boolean);
     for (const L of ICON_LETTER_PRIORITY) {
@@ -487,7 +491,7 @@ async function handleFlowGenerateTypography(args) {
       // 단어마다 하나씩만 (같은 단어에 아이콘 2개 몰리면 읽기 어려움)
       const used = new Set(picks.map(p => p.word));
       const word = words.find(w => w.includes(L) && !used.has(w));
-      if (word && !picks.some(p => p.letter === L)) picks.push({ letter: L, word, icon });
+      if (word && !picks.some(p => p.letter === L)) picks.push({ letter: L, word, icon: symbolList[picks.length % symbolList.length] });
     }
     return picks;
   };
@@ -580,7 +584,7 @@ async function handleFlowGenerateTypography(args) {
       } else if (effectiveSubtitleStyle === "logo") {
         subtitleInstruction = `- SUBTITLE: "${subtitle.toUpperCase()}" placed directly underneath as a sleek modern designer branding logo badge with crisp vector contours and subtle neon rim glow.`;
       } else if (effectiveSubtitleStyle === "matching") {
-        subtitleInstruction = `- SUBTITLE: "${subtitle.toUpperCase()}" placed directly underneath in a smaller version of the same lettering style as the main title, with crisp counter-loop negative space detail of ${symbolIdea} inside English letters (${targetLetters}).`;
+        subtitleInstruction = `- SUBTITLE: "${subtitle.toUpperCase()}" placed directly underneath in a smaller version of the same lettering style as the main title, with crisp counter-loop negative space detail of ${symbolText} inside English letters (${targetLetters}).`;
       } else {
         // auto 기본값: 영문 고유의 표현력(손글씨 또는 감각적인 모던 로고)을 자유롭게 발휘하도록 지시
         subtitleInstruction = `- SUBTITLE (English Design Freedom): "${subtitle.toUpperCase()}" placed directly underneath. It does NOT need to strictly copy the heavy blocky Korean headline—instead, render it freely as a stylish expressive handwritten script or sleek modern designer branding logo with themed neon rim glow and dark bevel. It can naturally feature crisp counter-loop negative space detail inside English letters (${targetLetters}) from the original English preset, creating a dynamic, high-end rhythmic contrast with the Korean title.`;
@@ -630,7 +634,7 @@ async function handleFlowGenerateTypography(args) {
     promptParts.push(
       `Typography text arrangement:`,
       `- Line 1 (Main Title): "${title.toUpperCase()}" designed in ${stylePrompt} with intense ${themeColor} neon outer glow, dark bevel finish, bold dual outline borders, and subtle thematic texture.`,
-      `- Negative space detail (Clever Counter Loop Art): Seamlessly carve ${symbolIdea} as crisp negative space silhouettes inside the closed counter loops/holes of the English letters (${targetLetters}).`,
+      `- Negative space detail (Clever Counter Loop Art): Seamlessly carve ${symbolText} as crisp negative space silhouettes inside the closed counter loops/holes of the English letters (${targetLetters}).`,
       `- Line 2 (Subtitle): "${subtitle.toUpperCase()}" placed directly underneath in stylish handwritten script, sleek modern logo lettering, or matching compact bold font with themed neon rim glow and dark fill.`
     );
   }
@@ -1034,7 +1038,7 @@ const TOOLS = [
         title: { type: "string", description: "메인 곡 또는 작품 제목 (예: BAD APPLE, TETORIS, 뮤즈 대시 2)" },
         subtitle: { type: "string", description: "서브 타이틀 문구 (기본값: CUSTOM CHART)" },
         themeColor: { type: "string", description: "테마 네온 발광 색상 (예: Crimson Red, Retro Arcade Cyan/Purple, Acid Green)" },
-        symbolIdea: { type: "string", description: "글자 카운터(구멍) 안에 들어갈 테마 네거티브 스페이스 심볼 (예: apple silhouette with stem, falling tetramino tetromino block, bunny head silhouette)" },
+        symbolIdea: { type: "string", description: "글자 카운터(구멍) 안에 들어갈 테마 심볼. 이미지 추론으로 얻은 모티브를 ' | '로 여러 개 주면 애니 모드에서 자동 선택된 글자에 순서대로 하나씩 배정됨 (예: apple silhouette with stem / a cute Jibanyan face | a Whisper ghost face / spinning ninja shuriken)" },
         stylePrompt: { type: "string", description: "폰트 장르/질감 프롬프트 (예: retro 8-bit arcade brick grid tetromino style, sharp graffiti lettering, glossy holographic cyber pop)" },
         negativeSpaceTarget: { type: "string", description: "심볼이 음각될 대상 글자 (영문 기본값: A, P, B, O, R / 한글 기본값: ㅇ, ㅁ, ㅂ, ㅍ, ㅎ, 0, 2, 8, B, P, R, D)" },
         placement: { type: "string", description: "배치 위치. 'bottom'/'lower'가 들어가면 하단 가운데(기본값: lower wide center foreground across the bottom), 'top'/'upper'/'high'가 들어가면 최상단 가운데. 둘 다 아니면 문구를 그대로 프롬프트에 넣음. 위치 문장과 여백 문장은 항상 같은 방향으로 생성됨" },
