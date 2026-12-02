@@ -74,6 +74,7 @@ dotnet publish "google flow custom/google flow custom.csproj" -c Release -r win-
 ## 핵심 가드레일 요약 (상세는 `docs/handover/` 참고)
 
 - **얼굴 보호 규칙 (`FACE_RULE`):** 몸/다리 겹침은 허용하되 캐릭터 **얼굴만 절대 가리지 않음**. 위치·여백 프롬프트 수정 후 `node mcp/scripts/check_typography_prompt.mjs` 필수 실행 ([docs/handover/typography-pipeline.md](docs/handover/typography-pipeline.md)).
+- **애니 로고 모드 (`designMode: "anime"`, 2026-12-02):** 애니/게임 원작 캐릭터 썸네일은 네온 로고 대신 원작 공식 로고풍 + **영문 글자 하나를 테마 아이콘으로 치환**(요괴워치: O→지바냥, A→위스퍼 / 닌자: A·B·O에 수리검). 한글 자모 치환은 명시했을 때만. `referenceAssets`로 업로드 소재를 프롬프트 칩으로 자동 첨부. 수정 후 `node mcp/scripts/check_anime_typography_prompt.mjs` 실행 (typography-pipeline.md 18절).
 - **워터마크 제거 (`Scripts/remove_watermark.py`) & `adb-mcp` 호환:** `H:\source\repos\adb-mcp\local\ps_custom.py`가 `detect_and_create_watermark_mask(img) -> (mask, detected_type)`를 직접 import하므로 시그니처·반환형·`wm_templates/` 위치를 절대 바꾸지 말 것 ([docs/handover/watermark-removal.md](docs/handover/watermark-removal.md)).
 
 ---
