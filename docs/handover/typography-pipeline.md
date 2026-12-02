@@ -108,3 +108,21 @@
   - 크기 문장 끝: "never ... touch any character's **face**" (예전 "touch the character")
 - **확인 방법:** `node mcp/scripts/check_typography_prompt.mjs` — Flow 없이 `handleFlowGenerateTypography` 함수만 떼어내(`handleFlowType`은 가짜로) 배치별 프롬프트의 위치·여백 문장을 출력해 비교. 프롬프트 규칙을 고친 뒤 항상 돌려 볼 것(크레딧 안 듦). 하단/상단/기타/slim+하단 4가지 모두 얼굴 규칙이 같은 문장으로 들어가고 방향 충돌 없음을 확인.
 - **규칙:** 여백·겹침 관련 문장을 새로 넣을 때는 `FACE_RULE`을 고치거나 거기에 이어 붙일 것. 배치 분기마다 따로 "피하라" 문장을 늘리지 말 것(충돌의 원인).
+
+## 18. 애니 로고 모드 — 글자 하나를 테마 아이콘으로 바꾸는 "네이티브 네이밍 센스" (2026-12-02 사용자 결정)
+- **배경:** Muse Dash × 요괴워치 「게라게라포의 노래」 썸네일에서 사용자가 요괴워치 공식 로고풍 배너(`CUSTOM CHART`의 O → 지바냥 얼굴, A → 위스퍼 얼굴)를 레퍼런스로 줌. 판단: **애니/게임 원작 캐릭터 썸네일은 네온 리듬게임 로고가 아니라 원작 로고처럼 해야 알잘딱.** 닌자 테마라면 수리검을 A·B·O 같은 닫힌 글자 자리에 넣는 식.
+- **기존 문제:** 한국어 모드는 ① 카운터 장식 전면 금지(6절) ② 영문 서브타이틀을 손글씨/모던 로고로 바꿈(8절) ③ 네온 글로우·베벨 고정 → 레퍼런스와 정반대. 그래서 그날은 도구 대신 프롬프트를 손으로 써서 생성함.
+- **추가된 파라미터 (`mcp/index.mjs` `handleFlowGenerateTypography`):**
+  - `designMode`: `anime` | `neon` | `auto`(기본). `auto`는 `stylePrompt`/`inferenceReasoning`/`symbolIdea`에 anime·manga·cartoon·chibi·애니·만화·요괴·yo-kai가 있으면 anime.
+    - anime 글자 스타일: 둥글고 두꺼운 카툰 글자, 그라데이션+하프톤, 흰 외곽 스트로크+진한 최외곽선, 셀 셰이딩 하이라이트, 통통 튀는 기울기, **네온·베벨 없음**. 색 기본값 `sunny yellow-to-orange`(사용자가 `themeColor`를 주면 그것).
+    - anime + 영문 서브타이틀은 `subtitleStyle: auto`여도 메인과 같은 로고풍(`matching`)으로.
+  - `letterIcons`: `[{letter, word?, icon}]`. 생략 시 `symbolIdea`로 영문 `O, A, Q, D, B, P, R, 0, 8` 우선순위에서 **단어마다 1개씩, 최대 2개** 자동 선택(같은 단어에 몰리면 읽기 어려움). 예: `CUSTOM CHART` → O(CUSTOM), A(CHART).
+  - 한글 자모(`ㅇ` 등)는 `letterIcons`에 **명시했을 때만** 치환(`HANGUL ICON SWAP`). 기본은 6절대로 한글 구멍을 비워 둠.
+  - `referenceAssets`: 이미 업로드한 소재 이름(부분 일치) 목록을 순서대로 프롬프트 칩으로 붙임. 첫 번째 = 편집 대상, 2개 이상이면 "나머지는 글자 스타일 레퍼런스" 문장이 프롬프트 맨 앞에 붙음.
+- **칩 첨부 실측 (`attachReferenceAssets`):** `button[aria-label="프롬프트 상자에 소재 추가"]` JS click → `.asset-list-viewport`의 항목을 JS click하면 **미리보기 없이 바로 칩이 붙음**(좌표 클릭 때는 미리보기 + "프롬프트에 추가" 버튼이 떴음). 그래서 항목 클릭 후 칩 수가 늘었는지 먼저 보고, 안 늘었을 때만 "프롬프트에 추가"를 누름.
+  - 16절의 `.prompt-ingredient-bar .chip-image` 선택자는 2026-12-02 현재 **없음**. 칩 수는 `.ProseMirror`와 소재 추가 버튼을 함께 품은 조상 안의 `img` 개수로 셈.
+  - 칩을 붙인 뒤 `handleFlowType`(.ProseMirror selectAll+delete+insertText)으로 프롬프트를 넣어도 칩은 유지됨.
+- **실측 결과 (2026-12-02, 스타일 레퍼런스 없이 기준 이미지 1장만):** `designMode: "anime"`, `language: "ko"`, `letterIcons: O→지바냥 얼굴 / A→위스퍼 얼굴`, `sizeScale: "balanced"`, `referenceAssets: [기준]` → 한글 `게라게라포의 노래` 철자 정확, 요괴워치 로고풍 재현, `CUST(지바냥)M CH(위스퍼)RT` 치환 성공, 지바냥 얼굴도 가리지 않음. 결과: `Downloads\GoogleFlow_Downloads\게라게라포의_노래_애니모드_테스트.png`.
+  - 비교: 같은 날 레퍼런스 배너를 붙이고 `large`급(~30%)으로 손 프롬프트 생성한 버전은 로고가 지바냥 얼굴을 가렸음 → `balanced`가 적당.
+- **확인 스크립트:** `node mcp/scripts/check_anime_typography_prompt.mjs` — 크레딧 없이 anime 5가지 케이스(한글+명시 아이콘+레퍼런스 / 영문 자동 선택 / auto 감지 / 한글 ㅇ 명시 / neon 기존 동작)의 치환 문장을 출력.
+- **관찰(원인 미확인):** 세션 중 MCP가 "실행 중인 Flow 페이지를 찾을 수 없습니다"를 내고 `flow_launch`가 앱을 새로 띄워 홈으로 돌아간 일이 두 번 있었음(CDP 포트 응답 없음). 작업 중이던 프로젝트 화면이 사라지므로, 업로드→생성→다운로드는 한 번에 이어서 하는 편이 안전.
