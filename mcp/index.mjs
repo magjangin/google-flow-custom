@@ -553,8 +553,8 @@ async function handleFlowGenerateTypography(args) {
     refList.length > 1
       ? `Edit the FIRST attached image only. The other attached image(s) are STYLE REFERENCES for the title lettering — copy their logo lettering style closely, but do not paste their background or contents into the scene.`
       : "",
-    `Keep this exact image, character face, pose, outfit, and background composition completely 100% intact and unchanged.`,
-    `Do not alter or redraw the girl/character or the background scene.`,
+    `Keep this exact image, character face, pose, outfit, and background composition completely 100% intact and unchanged across BOTH the left and right halves of the frame.`,
+    `STRICT BACKGROUND PRESERVATION: Do not alter, redraw, smooth, blur, darken, or erase ANY background detail on either the left or right side — preserve subtle dark wall textures, architectural panel seams, rivets, decorative marks (such as "Z" or icons), sparkles/stars, floor lines, lighting, and color contrast exactly as in the original image outside the typography overlay.`,
     `Overlay an ultra high-quality, professional ${isAnimeMode ? "anime-style" : "rhythm game /"} YouTube thumbnail typography title positioned at the ${placementInstruction}.`,
     `PROPORTION & SIZE SCALE CONTROL: Render the typography title at a ${scaleInstruction}. ${clearanceInstruction} Absolutely never balloon into an oversized giant headline or touch any character's face.`
   ];

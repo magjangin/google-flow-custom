@@ -130,3 +130,7 @@
   - `symbolIdea`에 추론한 모티브를 `" | "`로 여러 개 넣으면 자동 선택된 글자에 순서대로 배정(`a cute Jibanyan face | a Whisper ghost face` → `CUSTOM`의 O=지바냥, `CHART`의 A=위스퍼). 네온 모드에서는 `and`로 이어 한 문장으로 들어감.
   - `designMode`를 생략해도 `inferenceReasoning`에 "애니/요괴/anime" 등이 들어가면 `auto`가 anime로 잡음.
   - 실측: 인자는 `title`, `symbolIdea`(추론 모티브 2개), `inferenceReasoning`, `sizeScale`, `referenceAssets`만 주고 `designMode`·`letterIcons`는 생략. 추론 근거: 왼쪽 Muse Dash Sleepwalker Rin, 오른쪽 요괴워치 TV 1기 그림체(케이타·위스퍼·지바냥) → 한국판 1기 OP 「게라게라포의 노래」. 결과: `Downloads\GoogleFlow_Downloads\게라게라포의_노래_자동추론.png`.
+- **좌·우 어두운 배경 디테일 보존 강화 (2026-12-02 추가):**
+  - **배경:** `게라게라포의_노래_자동추론.png`에서 왼쪽 어두운 배경의 미세 엣지가 평탄화됨(`left_bg_edge_mean` 0.80→0.16). 또한 당시 입력 이미지(`2026-08-14_B02_04_요괴워치.png`) 자체가 이미 원본 `djpop7.png`의 버건디 벽면 패널·리벳·노란 `Z` 마크를 잃고 민무늬 그라데이션으로 바뀐 상태였음.
+  - **수정:** `mcp/index.mjs` `handleFlowGenerateTypography`에서 기존 단순 보존 문장을 좌·우 양쪽 모두 명시 및 `STRICT BACKGROUND PRESERVATION` 지시(어두운 벽면 텍스처·패널 선·리벳·`Z` 마크·반짝임·바닥 선 등 훼손/블러/암전 금지)로 교체.
+  - **실측:** `djpop7.png` + `요괴워치.jpg`를 Flow로 재합성한 베이스(`Downloads\GoogleFlow_Downloads\2026-12-02_djpop7_요괴워치_v2.png` 및 `H:\source\repos\image\composites\2026-12-02_djpop7_요괴워치_v2.png`, `yellow_Z_pct=18.10%`, `left_bg_edge_mean=1.65`) 위에 새 프롬프트로 타이포 생성(`Downloads\GoogleFlow_Downloads\게라게라포의_노래_자동추론_v2.png`) → `yellow_Z_pct=17.57%`, `left_bg_edge_mean=1.64`, 좌상단 `mean_diff=3.20`으로 어두운 벽면 디테일이 손실 없이 유지됨.
