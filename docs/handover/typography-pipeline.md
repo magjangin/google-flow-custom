@@ -126,3 +126,7 @@
   - 비교: 같은 날 레퍼런스 배너를 붙이고 `large`급(~30%)으로 손 프롬프트 생성한 버전은 로고가 지바냥 얼굴을 가렸음 → `balanced`가 적당.
 - **확인 스크립트:** `node mcp/scripts/check_anime_typography_prompt.mjs` — 크레딧 없이 anime 5가지 케이스(한글+명시 아이콘+레퍼런스 / 영문 자동 선택 / auto 감지 / 한글 ㅇ 명시 / neon 기존 동작)의 치환 문장을 출력.
 - **관찰(원인 미확인):** 세션 중 MCP가 "실행 중인 Flow 페이지를 찾을 수 없습니다"를 내고 `flow_launch`가 앱을 새로 띄워 홈으로 돌아간 일이 두 번 있었음(CDP 포트 응답 없음). 작업 중이던 프로젝트 화면이 사라지므로, 업로드→생성→다운로드는 한 번에 이어서 하는 편이 안전.
+- **이미지 추론 → 자동 지정 연결 (2026-12-02 추가):** 5절의 추론 워크플로(이미지 분석 → 웹 검색으로 곡 확정) 결과를 그대로 넘기면 손으로 글자를 고르지 않아도 된다.
+  - `symbolIdea`에 추론한 모티브를 `" | "`로 여러 개 넣으면 자동 선택된 글자에 순서대로 배정(`a cute Jibanyan face | a Whisper ghost face` → `CUSTOM`의 O=지바냥, `CHART`의 A=위스퍼). 네온 모드에서는 `and`로 이어 한 문장으로 들어감.
+  - `designMode`를 생략해도 `inferenceReasoning`에 "애니/요괴/anime" 등이 들어가면 `auto`가 anime로 잡음.
+  - 실측: 인자는 `title`, `symbolIdea`(추론 모티브 2개), `inferenceReasoning`, `sizeScale`, `referenceAssets`만 주고 `designMode`·`letterIcons`는 생략. 추론 근거: 왼쪽 Muse Dash Sleepwalker Rin, 오른쪽 요괴워치 TV 1기 그림체(케이타·위스퍼·지바냥) → 한국판 1기 OP 「게라게라포의 노래」. 결과: `Downloads\GoogleFlow_Downloads\게라게라포의_노래_자동추론.png`.
