@@ -134,3 +134,20 @@
   - **배경:** `게라게라포의_노래_자동추론.png`에서 왼쪽 어두운 배경의 미세 엣지가 평탄화됨(`left_bg_edge_mean` 0.80→0.16). 또한 당시 입력 이미지(`2026-08-14_B02_04_요괴워치.png`) 자체가 이미 원본 `djpop7.png`의 버건디 벽면 패널·리벳·노란 `Z` 마크를 잃고 민무늬 그라데이션으로 바뀐 상태였음.
   - **수정:** `mcp/index.mjs` `handleFlowGenerateTypography`에서 기존 단순 보존 문장을 좌·우 양쪽 모두 명시 및 `STRICT BACKGROUND PRESERVATION` 지시(어두운 벽면 텍스처·패널 선·리벳·`Z` 마크·반짝임·바닥 선 등 훼손/블러/암전 금지)로 교체.
   - **실측:** `djpop7.png` + `요괴워치.jpg`를 Flow로 재합성한 베이스(`Downloads\GoogleFlow_Downloads\2026-12-02_djpop7_요괴워치_v2.png` 및 `H:\source\repos\image\composites\2026-12-02_djpop7_요괴워치_v2.png`, `yellow_Z_pct=18.10%`, `left_bg_edge_mean=1.65`) 위에 새 프롬프트로 타이포 생성(`Downloads\GoogleFlow_Downloads\게라게라포의_노래_자동추론_v2.png`) → `yellow_Z_pct=17.57%`, `left_bg_edge_mean=1.64`, 좌상단 `mean_diff=3.20`으로 어두운 벽면 디테일이 손실 없이 유지됨.
+
+## 19. 일본어(`ja`) 정밀 타이포그래피 지원 및 전 언어 타이포그래피 강화 (2026-12-02)
+- **언어 감지 (`ko` / `ja` / `en`):**
+  - `language: "ja"` 또는 `"jp"`를 명시하거나, `language: "auto"`에서 텍스트에 히라가나·가타카나·한자(`[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9F\u4E00-\u9FFF\u3400-\u4DBF]`)가 포함되면(`hasKorean`이 아닐 때) 일본어 모드로 자동 전환(`detectedLanguage: "ja"`, `isJapaneseMode: true`).
+  - `animeHint`에도 일본어 애니 키워드(`アニメ|漫画|マンガ|ちび|妖怪|公式ロゴ`)를 추가하여 일본어 추론 문구에서도 `designMode: "auto"`가 애니 모드를 자동 감지함.
+- **일본어 정확도 보호 규칙:**
+  - 글자 단위 분해 명시: `EXACT JAPANESE TEXT: [ ゲ - ラ - ゲ - ラ - ポ - ー - の - う - た ]`.
+  - 탁점(`゛`)·반탁점(`゜`, 예: `ポ` vs `ボ` vs `ホ`, `ゲ` vs `ケ`)·장음(`ー`)·요음/촉음(`っ/ゃ/ゅ/ょ/ァ..`)·신자체(간체자 변환·한국어 치환·파손 획 금지) 100% 보존 지시.
+  - 기본은 카운터 홀 음각/장식 배제(`PURE & UNCLUTTERED JAPANESE CHARACTERS`), `letterIcons`에 일본어 문자를 명시 지정한 경우에만 `JAPANESE ICON SWAP` 허용.
+- **전 언어 타이포그래피 강화:**
+  - `englishTargetLetters` 분리: 한국어·일본어 모드의 영문 서브타이틀 타깃에 한글 자모(`ㅇ, ㅁ, ...`)가 잘못 들어가던 버그 수정.
+  - `subtitle: ""` 빈 서브타이틀 지원(메인 타이틀 단독 배치) 및 공통 `buildSubtitleInstruction()` 통일.
+  - `singleLine: true`를 한국어뿐 아니라 **일본어·영어 모드에도 적용**.
+  - 공통 마감 지시 3종 추가: `OPTICAL HIERARCHY & LOCKUP`(메인 주연 + 서브 40~50% 크기 수평 결속), `CRISP SEPARATION & READABILITY`(명암 배경 모두 선명한 윤곽 분리), `NO EXTRA TEXT`(임의 로마자·번역·워터마크 추가 금지).
+- **실측 결과 (2026-12-02):**
+  - 크레딧 무소모 검사(`check_typography_prompt.mjs`, `check_anime_typography_prompt.mjs` 9개 케이스) 전부 통과.
+  - 실제 Flow 실측(`title: "ゲラゲラポーのうた"`, `language`/`designMode`/`letterIcons` 생략 자동 감지, 베이스 `2026-12-02_djpop7_요괴워치_v2.png`): `detectedLanguage: "ja"`, `designMode: "anime"`, `referenceAttach` 칩 1개 자동 첨부. 결과물 `Downloads\GoogleFlow_Downloads\ゲラゲラポーのうた_일본어테스트.png`에서 9글자(`ゲ` 탁점·`ポ` 반탁점·`ー` 장음·`のうた`) 정확, 불필요한 로마자 없음, `CUSTOM CHART`의 O→지바냥/A→위스퍼 치환 정상, 왼쪽 벽면·`Z` 보존 확인(`yellow_Z_pct=17.73%`, `left_bg_edge_mean=1.61`, 좌상단 `mean_diff=2.92`).

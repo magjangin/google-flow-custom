@@ -468,7 +468,7 @@ async function handleFlowGenerateTypography(args) {
   // 디자인 모드 (2026-12-02 사용자 결정): 애니/게임 원작 썸네일은 네온 리듬게임 로고가 아니라
   // 원작 공식 로고처럼 "글자 하나를 테마 아이콘으로 바꾸는" 네이티브 네이밍 센스가 알잘딱.
   // (요괴워치 실측: CUSTOM의 O → 지바냥 얼굴, CHART의 A → 위스퍼 얼굴. 닌자면 수리검을 A·B·O 구멍에.)
-  const animeHint = /anime|manga|cartoon|chibi|official .*logo|애니|만화|요괴|yo-?kai/i;
+  const animeHint = /anime|manga|cartoon|chibi|official .*logo|애니|만화|요괴|yo-?kai|アニメ|漫画|マンガ|ちび|妖怪|公式ロゴ/i;
   const isAnimeMode = designMode === "anime" ||
     (designMode === "auto" && animeHint.test(`${stylePrompt} ${inferenceReasoning} ${symbolIdea}`));
   const effectiveSubtitleStyle = (isAnimeMode && subtitleStyle === "auto") ? "matching" : subtitleStyle;
@@ -500,11 +500,17 @@ async function handleFlowGenerateTypography(args) {
   const ICON_RULE = "drawn as a cute sticker-like emblem in the same logo outline style, filling the letter's round shape / inner counter so the word still reads naturally (native anime logo naming sense, like the Yo-kai Watch logo)";
   const explicitIcons = Array.isArray(letterIcons) ? letterIcons.filter(x => x && x.letter && x.icon) : [];
   const isHangulJamo = (s) => /[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(s);
+  const isJapaneseChar = (s) => /[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9F\u4E00-\u9FFF\u3400-\u4DBF]/.test(s);
 
-  // 언어 감지: 명시적 ko이거나, auto이면서 텍스트에 한글이 포함된 경우
+  // 언어 감지: ko / ja / en (jp 별칭 허용)
   // (문자 클래스 안의 "|"는 글자 '|' 자체로 매칭되므로 넣지 않는다)
-  const hasKorean = /[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(title + (subtitle || ""));
-  const isKoreanMode = language === "ko" || (language === "auto" && hasKorean);
+  const combinedText = title + (subtitle || "");
+  const hasKorean = /[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(combinedText);
+  const hasJapanese = /[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9F\u4E00-\u9FFF\u3400-\u4DBF]/.test(combinedText);
+  const lang = String(language || "auto").toLowerCase();
+  const isKoreanMode = lang === "ko" || (lang === "auto" && hasKorean);
+  const isJapaneseMode = !isKoreanMode && (lang === "ja" || lang === "jp" || (lang === "auto" && hasJapanese));
+  const detectedLanguage = isKoreanMode ? "ko" : isJapaneseMode ? "ja" : "en";
 
   // 배치 위치(placement) 지침 정밀화.
   // 위치 문장과 "여백(clearance)" 문장은 반드시 같은 방향을 가리켜야 한다.
@@ -542,10 +548,15 @@ async function handleFlowGenerateTypography(args) {
     scaleInstruction = "tasteful, modest compact rhythm game title badge scale. The total combined typography height (both lines together) must occupy strictly around 12-16% of the overall frame height, and span at most 30-35% of the frame width. It must sit neatly and cleanly with generous empty buffer space on all sides, strictly avoiding huge billboard text";
   }
 
-  // 네거티브 스페이스 기본 타깃 글자 (영문에만 적용)
+  // 네거티브 스페이스 기본 타깃 글자 (영문 카운터 음각용과 언어별 메타 정보 분리)
+  const englishTargetLetters = negativeSpaceTarget || "A, P, B, O, R, D";
   let targetLetters = negativeSpaceTarget;
   if (!targetLetters) {
-    targetLetters = isKoreanMode ? "ㅇ, ㅁ, ㅂ, ㅍ, ㅎ, 0, 2, 8, B, P, R, D" : "A, P, B, O, R";
+    targetLetters = isKoreanMode
+      ? "ㅇ, ㅁ, ㅂ, ㅍ, ㅎ, 0, 2, 8, B, P, R, D"
+      : isJapaneseMode
+        ? "O, A, P, B, R, D"
+        : "A, P, B, O, R";
   }
 
   const refList = Array.isArray(referenceAssets) ? referenceAssets.filter(Boolean) : [];
@@ -559,43 +570,45 @@ async function handleFlowGenerateTypography(args) {
     `PROPORTION & SIZE SCALE CONTROL: Render the typography title at a ${scaleInstruction}. ${clearanceInstruction} Absolutely never balloon into an oversized giant headline or touch any character's face.`
   ];
 
-  // 한글 아이콘 치환은 명시 지정(letter에 ㅇ 같은 한글)한 경우에만. 한글 획 뭉개짐 실측(6절) 때문에 기본은 금지.
+  // 한글/일본어 아이콘 치환은 명시 지정한 경우에만. 기본은 글자 획·탁점·카운터 뭉개짐 방지를 위해 금지.
   const hangulIcons = explicitIcons.filter(x => isHangulJamo(x.letter));
-  const latinIcons = explicitIcons.filter(x => !isHangulJamo(x.letter));
+  const japaneseIcons = explicitIcons.filter(x => isJapaneseChar(x.letter));
+  const latinIcons = explicitIcons.filter(x => !isHangulJamo(x.letter) && !isJapaneseChar(x.letter));
+
+  const cleanSubtitle = String(subtitle ?? "").trim();
+  const buildSubtitleInstruction = () => {
+    if (!cleanSubtitle) return "";
+    const isSubtitleEnglish = /[a-zA-Z]/.test(cleanSubtitle);
+    if (isSubtitleEnglish && isAnimeMode) {
+      const subIcons = latinIcons.length
+        ? latinIcons.map(x => ({ ...x, word: x.word || cleanSubtitle.toUpperCase().split(/\s+/).find(w => w.includes(String(x.letter).toUpperCase())) }))
+        : pickIconLetters(cleanSubtitle, symbolIdea);
+      return `- SUBTITLE: "${cleanSubtitle.toUpperCase()}" placed directly underneath, smaller, in the exact same anime logo lettering style as the main title.` +
+        (subIcons.length ? ` LETTER ICON SWAP: ${describeIcons(subIcons)} — each ${ICON_RULE}.` : "");
+    }
+    if (isSubtitleEnglish) {
+      if (effectiveSubtitleStyle === "handwritten") {
+        return `- SUBTITLE: "${cleanSubtitle.toUpperCase()}" placed directly underneath in a stylish flowing handwritten cursive / brush script with subtle neon rim glow.`;
+      }
+      if (effectiveSubtitleStyle === "logo") {
+        return `- SUBTITLE: "${cleanSubtitle.toUpperCase()}" placed directly underneath as a sleek modern designer branding logo badge with crisp vector contours and subtle neon rim glow.`;
+      }
+      if (effectiveSubtitleStyle === "matching") {
+        return `- SUBTITLE: "${cleanSubtitle.toUpperCase()}" placed directly underneath in a smaller version of the same lettering style as the main title, with crisp counter-loop negative space detail of ${symbolText} inside English letters (${englishTargetLetters}).`;
+      }
+      return `- SUBTITLE (English Design Freedom): "${cleanSubtitle.toUpperCase()}" placed directly underneath. It does NOT need to strictly copy the heavy blocky headline—instead, render it freely as a stylish expressive handwritten script or sleek modern designer branding logo with themed neon rim glow and dark bevel. It can naturally feature crisp counter-loop negative space detail inside English letters (${englishTargetLetters}) from the original English preset, creating a dynamic, high-end rhythmic contrast with the main title.`;
+    }
+    return `- SUBTITLE: "${cleanSubtitle}" placed directly underneath in a compact, well-proportioned font with themed neon rim glow and dark fill.`;
+  };
+
+  const lineLayoutInstruction = singleLine
+    ? `- SINGLE HORIZONTAL LINE ARRANGEMENT: Render all characters of "${title}" strictly across one continuous horizontal row (단일 행/한 줄 가로 배치: [ ${title} ]). Absolutely DO NOT break or wrap into two or more lines.`
+    : "";
 
   if (isKoreanMode) {
     // 음절 단위 분해 명시 (예: "뮤즈 대시 2" -> "뮤 - 즈 - 대 - 시 - 2")
     const syllableTokens = Array.from(title.trim()).filter(ch => ch.trim().length > 0).join(" - ");
-
-    // 서브타이틀 처리: 영문 서브타이틀은 한글의 묵직한 서체를 굳이 따라가지 않고, 스타일리시 손글씨/모던 로고 스타일의 자유로운 영문 기본값 연출 허용
-    let subtitleInstruction = "";
-    const isSubtitleEnglish = /[a-zA-Z]/.test(subtitle);
-
-    if (isSubtitleEnglish && isAnimeMode) {
-      // 애니 모드: 서브타이틀도 메인과 같은 원작 로고풍 + 글자 하나를 테마 아이콘으로 치환
-      const subIcons = latinIcons.length
-        ? latinIcons.map(x => ({ ...x, word: x.word || subtitle.toUpperCase().split(/\s+/).find(w => w.includes(String(x.letter).toUpperCase())) }))
-        : pickIconLetters(subtitle, symbolIdea);
-      subtitleInstruction = `- SUBTITLE: "${subtitle.toUpperCase()}" placed directly underneath, smaller, in the exact same anime logo lettering style as the main title.` +
-        (subIcons.length ? ` LETTER ICON SWAP: ${describeIcons(subIcons)} — each ${ICON_RULE}.` : "");
-    } else if (isSubtitleEnglish) {
-      if (effectiveSubtitleStyle === "handwritten") {
-        subtitleInstruction = `- SUBTITLE: "${subtitle.toUpperCase()}" placed directly underneath in a stylish flowing handwritten cursive / brush script with subtle neon rim glow.`;
-      } else if (effectiveSubtitleStyle === "logo") {
-        subtitleInstruction = `- SUBTITLE: "${subtitle.toUpperCase()}" placed directly underneath as a sleek modern designer branding logo badge with crisp vector contours and subtle neon rim glow.`;
-      } else if (effectiveSubtitleStyle === "matching") {
-        subtitleInstruction = `- SUBTITLE: "${subtitle.toUpperCase()}" placed directly underneath in a smaller version of the same lettering style as the main title, with crisp counter-loop negative space detail of ${symbolText} inside English letters (${targetLetters}).`;
-      } else {
-        // auto 기본값: 영문 고유의 표현력(손글씨 또는 감각적인 모던 로고)을 자유롭게 발휘하도록 지시
-        subtitleInstruction = `- SUBTITLE (English Design Freedom): "${subtitle.toUpperCase()}" placed directly underneath. It does NOT need to strictly copy the heavy blocky Korean headline—instead, render it freely as a stylish expressive handwritten script or sleek modern designer branding logo with themed neon rim glow and dark bevel. It can naturally feature crisp counter-loop negative space detail inside English letters (${targetLetters}) from the original English preset, creating a dynamic, high-end rhythmic contrast with the Korean title.`;
-      }
-    } else {
-      subtitleInstruction = `- SUBTITLE: "${subtitle}" placed directly underneath in a compact, well-proportioned font with themed neon rim glow and dark fill.`;
-    }
-
-    const lineLayoutInstruction = singleLine
-      ? `- SINGLE HORIZONTAL LINE ARRANGEMENT: Render all syllables of "${title}" strictly across one continuous horizontal row (단일 행/한 줄 가로 배치: [ ${title} ]). Absolutely DO NOT break or wrap into two or more lines.`
-      : "";
+    const subtitleInstruction = buildSubtitleInstruction();
 
     promptParts.push(
       `CRITICAL HANGUL TEXT ACCURACY & TYPOGRAPHY INSTRUCTIONS:`,
@@ -611,35 +624,60 @@ async function handleFlowGenerateTypography(args) {
         : `- PURE & UNCLUTTERED HANGUL COUNTERS: Absolutely DO NOT embed, carve, or place any symbols, flowers, stars, icons, or negative-space decorations inside the inner loops or counter holes of the Korean Hangul letters (strictly avoid decorating inside ㅇ, ㅁ, ㅂ, ㅍ, ㅎ). All inner letter spaces must be kept completely clean, sharp, solid, and hollow to ensure pristine typographic legibility and uncompromised Korean character recognition.`,
       subtitleInstruction
     );
+  } else if (isJapaneseMode) {
+    const charTokens = Array.from(title.trim()).filter(ch => ch.trim().length > 0).join(" - ");
+    const subtitleInstruction = buildSubtitleInstruction();
+
+    promptParts.push(
+      `CRITICAL JAPANESE TEXT ACCURACY & TYPOGRAPHY INSTRUCTIONS:`,
+      lineLayoutInstruction,
+      `- EXACT JAPANESE TEXT: The main title MUST strictly read "${title}" (Exact characters in exact order: [ ${charTokens} ]).`,
+      `- ZERO TOLERANCE FOR CHARACTER ERRORS: Preserve EVERY single Hiragana (ひらがな), Katakana (カタカナ), Kanji (漢字), dakuten (゛), handakuten (゜), long vowel mark (ー), and small kana (っ/ゃ/ゅ/ょ/ァ/ィ/ゥ/ェ/ォ) with 100% precision. NEVER drop or confuse dakuten vs handakuten (e.g. ポ vs ボ vs ホ, ゲ vs ケ), NEVER swap Hiragana and Katakana, NEVER convert Japanese Shinjitai Kanji into Simplified Chinese (简体字), NEVER substitute Korean Hangul, and NEVER invent broken pseudo-kanji strokes.`,
+      isAnimeMode
+        ? `- JAPANESE ANIME LOGO TYPEFACE DESIGN: Render the Japanese title "${title}" as an ${effectiveStyle}, filled with a ${effectiveColor} gradient — authentic Japanese TV anime opening / game title logo typography (アニメ公式タイトルロゴ風) with punchy pop-rounded strokes, balanced kana/kanji weight, and crystal-clear dakuten/handakuten marks.`
+        : `- JAPANESE DISPLAY TYPEFACE DESIGN: Render the Japanese title "${title}" in a premium, ultra-bold modern Japanese arcade rhythm game / J-pop graphic display logo typeface (現代的なボールド音ゲー・アニメロゴ書体) designed in ${stylePrompt}. Features sharp vector-grade contours, heavy solid weight, intense ${themeColor} neon outer glow, dark bevel finish, bold dual outline borders, and subtle thematic texture.`,
+      japaneseIcons.length
+        ? `- JAPANESE ICON SWAP (only these, nothing else): ${describeIcons(japaneseIcons)} — each ${ICON_RULE}. Keep the character's strokes, dakuten/handakuten, and readability intact around the emblem; all other Japanese characters stay clean and hollow.`
+        : `- PURE & UNCLUTTERED JAPANESE CHARACTERS: Absolutely DO NOT embed, carve, or place any symbols, icons, or negative-space decorations inside Japanese Kana or Kanji strokes or inner loops (strictly keep 口, 日, 目, 田, の, ぽ, ロ, ポ, etc. completely clean and hollow, and keep dakuten ゛ and handakuten ゜ crisp and unmistakable).`,
+      subtitleInstruction
+    );
   } else if (isAnimeMode) {
     // 영문 애니 모드: 카운터 음각 대신 글자 자체를 테마 아이콘으로 치환 (메인 + 서브 각각)
-    const T = title.toUpperCase(), S = subtitle.toUpperCase();
+    const T = title.toUpperCase(), S = cleanSubtitle.toUpperCase();
     const withWord = (x) => ({ ...x, letter: String(x.letter).toUpperCase(),
       word: x.word || [...T.split(/\s+/), ...S.split(/\s+/)].find(w => w.includes(String(x.letter).toUpperCase())) });
     const titleIcons = latinIcons.length
       ? latinIcons.map(withWord).filter(x => T.includes(x.letter))
       : pickIconLetters(T, symbolIdea);
-    const subIcons = latinIcons.length
-      ? latinIcons.map(withWord).filter(x => !T.includes(x.letter) && S.includes(x.letter))
-      : pickIconLetters(S, symbolIdea);
+    const subIcons = S
+      ? (latinIcons.length
+          ? latinIcons.map(withWord).filter(x => !T.includes(x.letter) && S.includes(x.letter))
+          : pickIconLetters(S, symbolIdea))
+      : [];
     promptParts.push(
       `Typography text arrangement:`,
+      lineLayoutInstruction,
       `- Line 1 (Main Title): "${T}" rendered as an ${effectiveStyle}, filled with a ${effectiveColor} gradient.`,
       titleIcons.length ? `- LETTER ICON SWAP (main title): ${describeIcons(titleIcons)} — each ${ICON_RULE}.` : "",
-      `- Line 2 (Subtitle): "${S}" placed directly underneath, smaller, in the exact same anime logo lettering style.` +
-        (subIcons.length ? ` LETTER ICON SWAP: ${describeIcons(subIcons)} — each ${ICON_RULE}.` : ""),
+      S ? `- Line 2 (Subtitle): "${S}" placed directly underneath, smaller, in the exact same anime logo lettering style.` +
+        (subIcons.length ? ` LETTER ICON SWAP: ${describeIcons(subIcons)} — each ${ICON_RULE}.` : "") : "",
       `- Keep the swaps to these letters only; every other letter stays a clean, readable logo letter.`
     );
   } else {
+    const S = cleanSubtitle.toUpperCase();
     promptParts.push(
       `Typography text arrangement:`,
+      lineLayoutInstruction,
       `- Line 1 (Main Title): "${title.toUpperCase()}" designed in ${stylePrompt} with intense ${themeColor} neon outer glow, dark bevel finish, bold dual outline borders, and subtle thematic texture.`,
-      `- Negative space detail (Clever Counter Loop Art): Seamlessly carve ${symbolText} as crisp negative space silhouettes inside the closed counter loops/holes of the English letters (${targetLetters}).`,
-      `- Line 2 (Subtitle): "${subtitle.toUpperCase()}" placed directly underneath in stylish handwritten script, sleek modern logo lettering, or matching compact bold font with themed neon rim glow and dark fill.`
+      `- Negative space detail (Clever Counter Loop Art): Seamlessly carve ${symbolText} as crisp negative space silhouettes inside the closed counter loops/holes of the English letters (${englishTargetLetters}).`,
+      S ? `- Line 2 (Subtitle): "${S}" placed directly underneath in stylish handwritten script, sleek modern logo lettering, or matching compact bold font with themed neon rim glow and dark fill.` : ""
     );
   }
 
   promptParts.push(
+    `OPTICAL HIERARCHY & LOCKUP: Keep the main title as the unmistakable hero anchor${cleanSubtitle ? ", and lock the smaller subtitle cleanly underneath at roughly 40-50% of the main title height, centered horizontally as one cohesive emblem block" : ""}.`,
+    `CRISP SEPARATION & READABILITY: Use clean crisp outer contours and a subtle drop shadow so every stroke pops cleanly against both bright sky and dark background areas without color bleeding or muddy edges.`,
+    `NO EXTRA TEXT: Do NOT add any random romaji, phonetic transcriptions, translations, extra subtitles, signatures, or watermarks anywhere outside the specified title text.`,
     isAnimeMode
       ? `The title logo sits solidly in front like an official anime episode title card / game logo, bright, bouncy and fun. Highly legible, sharp, iconic custom chart title design.`
       : `The typography is placed solidly in front, creating rich depth and cinematic rhythm game jacket / YouTube thumbnail poster appeal. Highly legible, sharp, iconic custom chart title design.`
@@ -656,11 +694,15 @@ async function handleFlowGenerateTypography(args) {
         status: "success",
         message: (isAnimeMode ? "[애니 로고 모드: 글자→테마 아이콘 치환] " : "") + (isKoreanMode
           ? "한국어 한글 글자 왜곡 방지 및 철자 100% 일치 강화 타이포그래피 프롬프트가 주입되었습니다."
-          : "멀티모달 테마 추론 기반 알잘딱 타이포그래피 프롬프트가 주입되었습니다."),
+          : isJapaneseMode
+            ? "일본어(히라가나·가타카나·한자·탁점/반탁점) 정밀 보호 타이포그래피 프롬프트가 주입되었습니다."
+            : "멀티모달 테마 추론 기반 알잘딱 타이포그래피 프롬프트가 주입되었습니다."),
+        detectedLanguage,
         isKoreanMode,
+        isJapaneseMode,
         designMode: isAnimeMode ? "anime" : "neon",
         title,
-        subtitle,
+        subtitle: cleanSubtitle,
         themeColor: effectiveColor,
         symbolIdea,
         sizeScale,
@@ -1031,30 +1073,30 @@ const TOOLS = [
   },
   {
     name: "flow_generate_typography",
-    description: "유튜브 썸네일 및 리듬게임 커스텀 차트용 멀티모달 테마 추론 기반 알잘딱 타이포그래피(2단 와이드 하단/상단 배치, 애니 원작 로고풍 글자→테마 아이콘 치환 또는 네온 글로우+네거티브 스페이스 심볼 음각, 한국어 글자 왜곡 방지 및 과대화 방지 적절 크기 제어, 참조 이미지 칩 자동 첨부)를 주입하여 생성합니다.",
+    description: "유튜브 썸네일 및 리듬게임 커스텀 차트용 멀티모달 테마 추론 기반 알잘딱 타이포그래피(2단 와이드 하단/상단 배치, 애니 원작 로고풍 글자→테마 아이콘 치환 또는 네온 글로우+네거티브 스페이스 심볼 음각, 한국어·일본어(히라가나/가타카나/한자/탁점/반탁점/장음) 글자 왜곡 방지 및 과대화 방지 적절 크기 제어, 참조 이미지 칩 자동 첨부)를 주입하여 생성합니다.",
     inputSchema: {
       type: "object",
       properties: {
-        title: { type: "string", description: "메인 곡 또는 작품 제목 (예: BAD APPLE, TETORIS, 뮤즈 대시 2)" },
-        subtitle: { type: "string", description: "서브 타이틀 문구 (기본값: CUSTOM CHART)" },
+        title: { type: "string", description: "메인 곡 또는 작품 제목 (예: BAD APPLE, TETORIS, 뮤즈 대시 2, ゲラゲラポーのうた)" },
+        subtitle: { type: "string", description: "서브 타이틀 문구 (기본값: CUSTOM CHART, 빈 문자열 '' 시 메인 타이틀 단독 배치)" },
         themeColor: { type: "string", description: "테마 네온 발광 색상 (예: Crimson Red, Retro Arcade Cyan/Purple, Acid Green)" },
         symbolIdea: { type: "string", description: "글자 카운터(구멍) 안에 들어갈 테마 심볼. 이미지 추론으로 얻은 모티브를 ' | '로 여러 개 주면 애니 모드에서 자동 선택된 글자에 순서대로 하나씩 배정됨 (예: apple silhouette with stem / a cute Jibanyan face | a Whisper ghost face / spinning ninja shuriken)" },
         stylePrompt: { type: "string", description: "폰트 장르/질감 프롬프트 (예: retro 8-bit arcade brick grid tetromino style, sharp graffiti lettering, glossy holographic cyber pop)" },
-        negativeSpaceTarget: { type: "string", description: "심볼이 음각될 대상 글자 (영문 기본값: A, P, B, O, R / 한글 기본값: ㅇ, ㅁ, ㅂ, ㅍ, ㅎ, 0, 2, 8, B, P, R, D)" },
+        negativeSpaceTarget: { type: "string", description: "심볼이 음각될 대상 글자 (영문 기본값: A, P, B, O, R / 한글 기본값: ㅇ, ㅁ, ㅂ, ㅍ, ㅎ, 0, 2, 8, B, P, R, D / 일본어 기본값: O, A, P, B, R, D)" },
         placement: { type: "string", description: "배치 위치. 'bottom'/'lower'가 들어가면 하단 가운데(기본값: lower wide center foreground across the bottom), 'top'/'upper'/'high'가 들어가면 최상단 가운데. 둘 다 아니면 문구를 그대로 프롬프트에 넣음. 위치 문장과 여백 문장은 항상 같은 방향으로 생성됨" },
         inferenceReasoning: { type: "string", description: "시각 분석 및 웹 검색을 통해 도출한 테마/심볼 선정 추론 이유" },
-        language: { type: "string", description: "타이포그래피 언어 모드 ('auto': 자동 감지, 'ko': 한국어 한글 철자 왜곡 방지 및 자모음 100% 일치 강화 모드, 'en': 기본 영문 대문자 모드). 기본값: 'auto'" },
+        language: { type: "string", description: "타이포그래피 언어 모드 ('auto': 자동 감지(ko/ja/en), 'ko': 한국어 한글 철자 왜곡 방지 및 자모음 100% 일치 강화, 'ja': 일본어 히라가나·가타카나·한자·탁점/반탁점/장음 보호, 'en': 기본 영문 대문자 모드). 기본값: 'auto'" },
         sizeScale: { type: "string", description: "타이포그래피 크기 비율 제어 — 화면 높이 대비 ('auto': 2줄 합계 12-16%·너비 30-35% 이내, 'compact': 10-14%, 'balanced': 14-18%, 'large': 25-30%, 'slim': 6-9% 한 줄 띠). 기본값: 'auto'" },
         subtitleStyle: { type: "string", description: "서브타이틀 폰트 연출 스타일 ('auto': 영문 시 감각적 손글씨/모던 로고 자유 연출, 'handwritten': 스타일리시 필기체/브러시 손글씨, 'logo': 세련된 디자이너 브랜드 로고, 'matching': 메인 타이틀 매칭). 기본값: 'auto'" },
         singleLine: { type: "boolean", description: "메인 타이틀을 2줄로 쪼개지 않고 단일 행(1줄)으로 길게 수평 배치할지 여부 (기본값: false)" },
-        designMode: { type: "string", description: "디자인 모드 ('anime': 애니/게임 원작 공식 로고풍 — 둥글고 두꺼운 글자, 그라데이션+하프톤, 흰 테두리+진한 외곽선, 네온 없음, 영문 글자 하나를 테마 아이콘으로 치환(요괴워치 로고처럼 O→지바냥 얼굴, 닌자면 A·B·O 구멍에 수리검). 'neon': 기존 리듬게임 네온 글로우+베벨+카운터 음각. 'auto': stylePrompt/inferenceReasoning/symbolIdea에 anime·manga·cartoon·애니·만화 등이 있으면 anime, 아니면 neon). 원작이 애니/게임 캐릭터 썸네일이면 'anime' 권장. 기본값: 'auto'" },
+        designMode: { type: "string", description: "디자인 모드 ('anime': 애니/게임 원작 공식 로고풍 — 둥글고 두꺼운 글자, 그라데이션+하프톤, 흰 테두리+진한 외곽선, 네온 없음, 영문 글자 하나를 테마 아이콘으로 치환(요괴워치 로고처럼 O→지바냥 얼굴, 닌자면 A·B·O 구멍에 수리검). 'neon': 기존 리듬게임 네온 글로우+베벨+카운터 음각. 'auto': stylePrompt/inferenceReasoning/symbolIdea에 anime·manga·cartoon·애니·만화·アニメ·漫画 등이 있으면 anime, 아니면 neon). 원작이 애니/게임 캐릭터 썸네일이면 'anime' 권장. 기본값: 'auto'" },
         letterIcons: {
           type: "array",
-          description: "애니 모드에서 글자→아이콘 치환 목록 (예: [{letter:'O', word:'CUSTOM', icon:'a cute Jibanyan face'}, {letter:'A', word:'CHART', icon:'a Whisper ghost face'}]). 생략하면 symbolIdea로 영문 O·A·Q·D·B·P·R 중 단어별로 최대 2개 자동 선택. 한글 자모(ㅇ 등)는 명시했을 때만 치환하고, 기본은 한글 구멍을 비워 둠",
+          description: "애니 모드에서 글자→아이콘 치환 목록 (예: [{letter:'O', word:'CUSTOM', icon:'a cute Jibanyan face'}, {letter:'A', word:'CHART', icon:'a Whisper ghost face'}]). 생략하면 symbolIdea로 영문 O·A·Q·D·B·P·R 중 단어별로 최대 2개 자동 선택. 한글 자모(ㅇ 등)·일본어(ポ 등)는 명시했을 때만 치환하고, 기본은 구멍을 비워 둠",
           items: {
             type: "object",
             properties: {
-              letter: { type: "string", description: "치환할 글자 (예: O, A, ㅇ)" },
+              letter: { type: "string", description: "치환할 글자 (예: O, A, ㅇ, ポ)" },
               word: { type: "string", description: "그 글자가 들어 있는 단어 (선택, 예: CUSTOM)" },
               icon: { type: "string", description: "그 자리에 들어갈 테마 아이콘 (예: spinning ninja shuriken)" }
             },
