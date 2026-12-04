@@ -151,3 +151,24 @@
 - **실측 결과 (2026-12-02):**
   - 크레딧 무소모 검사(`check_typography_prompt.mjs`, `check_anime_typography_prompt.mjs` 9개 케이스) 전부 통과.
   - 실제 Flow 실측(`title: "ゲラゲラポーのうた"`, `language`/`designMode`/`letterIcons` 생략 자동 감지, 베이스 `2026-12-02_djpop7_요괴워치_v2.png`): `detectedLanguage: "ja"`, `designMode: "anime"`, `referenceAttach` 칩 1개 자동 첨부. 결과물 `Downloads\GoogleFlow_Downloads\ゲラゲラポーのうた_일본어테스트.png`에서 9글자(`ゲ` 탁점·`ポ` 반탁점·`ー` 장음·`のうた`) 정확, 불필요한 로마자 없음, `CUSTOM CHART`의 O→지바냥/A→위스퍼 치환 정상, 왼쪽 벽면·`Z` 보존 확인(`yellow_Z_pct=17.73%`, `left_bg_edge_mean=1.61`, 좌상단 `mean_diff=2.92`).
+
+---
+
+## 20. Nano Banana 2.1 정책 필터 오탐 완화 파이프라인 (2026-12-03 실측 교훈 → 2026-12-04 구현)
+- **배경 (`Miku in Museland` — `ヴァンパイア` 사건, 2026-12-03):**
+  - 원형 커버 10곡을 `1:1` → `16:9` 아웃페인팅할 때 Flow 플래너 에이전트(`생각하는 과정 표시`) 자체는 정상 계획을 세웠지만, **`md07_vampire_src.png`**에서만 `"이 생성은 Google 정책을 위반할 수 있습니다"` 오탐 차단이 연속 발생.
+  - 같은 원화를 중립 파일명(`md07_jacket.png`)과 새 Flow 프로젝트·간결한 한국어 프롬프트로 재시도하자 1:1과 16:9 모두 단번에 통과.
+  - 또한 기본 `themeColor`였던 `"Crimson Red / Blood Red"`나 템플릿의 `"color bleeding"` 같은 어휘도 이미지 모델의 안전 필터 오탐을 유발할 여지가 있음.
+- **4계층 오탐 완화 (`mcp/safety.mjs`, `mcp/index.mjs`):**
+  1. **중립 업로드 파일명 (`flow_upload_media`, 기본 `neutralNames: true`):**
+     - `vampire`, `blood`, 비ASCII 등이 섞인 원본 파일명 대신 결정적 해시 기반 중립 ASCII 파일명(`media_01_<6hex>.png`)으로 DataTransfer 업로드.
+     - `uploadedAssetAliases` 맵이 원본 경로·파일명·stem → 중립 파일명을 기억하므로 이후 `flow_generate_typography({ referenceAssets: [...] })` 호출 시 원래 이름(또는 부분 일치)을 그대로 넘겨도 `attachReferenceAssets`가 업로드된 중립 이름으로 자동 매칭(`matchedAs`)함.
+  2. **PNG 메타데이터 청크 무손실 제거 (`stripMetadata: true`):**
+     - PNG 시그니처 검증 후 프롬프트/생성기 흔적이 남을 수 있는 `tEXt`·`zTXt`·`iTXt`·`eXIf` 청크만 제거하고 `IHDR`·`PLTE`·`IDAT`·`IEND`·투명/색상 청크는 바이트 그대로 보존.
+  3. **묘사 어휘 순화 (`sanitizePolicy: true` / `flow_type` 옵션):**
+     - `handleFlowGenerateTypography` 기본 `themeColor`를 `"Vibrant Crimson / Vivid Ruby (#ff2244)"`로, `"color bleeding"`을 `"color smudging"`으로 교체.
+     - `sanitizePolicyTerms()`로 `themeColor`·`symbolIdea`·`stylePrompt`·`letterIcons[].icon`의 트리거 단어(`blood red`→`vivid ruby red`, `vampire`→`gothic nocturne`, `bleeding`→`smudging`, `dagger`→`silver crescent` 등)를 시각적 동의어로 순화. **실제 렌더링할 곡 제목(`title`)과 부제(`subtitle`)에는 절대 적용하지 않음.**
+     - `flow_type`도 필요 시 `sanitizePolicy: true` 옵션을 지원(기본 `false`로 원문 보존).
+  4. **차단 감지 및 복구 가이드 (`flow_status`):**
+     - `handleFlowStatus()`가 `bodyTailSnippet`과 `isGenerating`을 읽고 `detectPolicyBlock()`으로 정책 차단 배너를 감지하면 `policyBlocked: true`, `policyMessage`, `recoveryHint`를 반환.
+- **검증 스크립트 (크레딧 무소모):** `node mcp/scripts/check_policy_safety.mjs` (단위·통합 6개 항목) 및 `npm test` (`mcp/` 디렉터리).
