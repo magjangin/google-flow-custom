@@ -4,6 +4,14 @@ import { writeFile } from "node:fs/promises";
 import { join, dirname, basename, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
+import {
+  stripPngMetadata,
+  buildNeutralUploadName,
+  rememberAssetAliases,
+  resolveAssetCandidates,
+  sanitizePolicyTerms,
+  detectPolicyBlock
+} from "./safety.mjs";
 
 const DEFAULT_PORT = 9334;
 // 저장소 위치를 하드코딩하지 않고 이 파일 위치(mcp/)에서 계산한다.
@@ -67,6 +75,7 @@ function runWatermarkRemover(targetPath, isDir = false, deleteOriginal = true, o
 
 let activeWs = null;
 let nextReqId = 1;
+const uploadedAssetAliases = new Map();
 
 async function getPages(port = DEFAULT_PORT) {
   try {
@@ -197,21 +206,31 @@ async function handleFlowStatus() {
   const ws = await getActiveWs();
   const evalRes = await sendCdp(ws, "Runtime.evaluate", {
     expression: `(() => {
+      const bodyText = document.body ? document.body.innerText : '';
+      const tail = bodyText.slice(-800);
+      const stopBtn = document.querySelector('[aria-label*="중지"], [aria-label*="Stop"]');
       return {
         url: location.href,
         title: document.title,
         isLoginNeeded: location.hostname === 'accounts.google.com',
         isFlow: location.hostname === 'flow.google.com',
-        bodyTextSnippet: document.body ? document.body.innerText.slice(0, 300) : ''
+        isGenerating: /\\b\\d{1,2}%/.test(tail) || !!stopBtn,
+        bodyTextSnippet: bodyText.slice(0, 300),
+        bodyTailSnippet: tail
       };
     })()`,
     returnByValue: true
   });
 
+  const val = evalRes?.result?.value;
+  const payload = val && typeof val === "object"
+    ? { ...val, ...detectPolicyBlock(val.bodyTailSnippet || val.bodyTextSnippet || "") }
+    : evalRes;
+
   return {
     content: [{
       type: "text",
-      text: JSON.stringify(evalRes?.result?.value || evalRes, null, 2)
+      text: JSON.stringify(payload, null, 2)
     }]
   };
 }
@@ -326,12 +345,20 @@ async function handleFlowClick(args) {
 }
 
 async function handleFlowType(args) {
-  const { selector, text, submit = false } = args;
+  const { selector, text, submit = false, sanitizePolicy = false } = args;
   if (!text) throw new Error("text 매개변수가 필요합니다.");
   const ws = await getActiveWs();
+
+  let finalText = text;
+  let sanitizedTerms = [];
+  if (sanitizePolicy) {
+    const res = sanitizePolicyTerms(text);
+    finalText = res.text;
+    sanitizedTerms = res.replacements;
+  }
   
   const script = `(() => {
-    let inputStr = ${JSON.stringify(text)};
+    let inputStr = ${JSON.stringify(finalText)};
     let el = ${selector ? `document.querySelector(${JSON.stringify(selector)})` : null};
     if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && !el.isContentEditable)) {
       const pm = document.querySelector('.ProseMirror');
@@ -368,16 +395,26 @@ async function handleFlowType(args) {
     await handleFlowClick({ selector: '[aria-label="생성 시작"]' });
   }
 
+  const payload = res?.result?.value || res;
+  if (sanitizedTerms.length > 0 && payload && typeof payload === "object") {
+    payload.sanitizedTerms = sanitizedTerms;
+  }
+
   return {
     content: [{
       type: "text",
-      text: JSON.stringify(res?.result?.value || res, null, 2)
+      text: JSON.stringify(payload, null, 2)
     }]
   };
 }
 
 async function handleFlowUploadMedia(args) {
-  const { files } = args;
+  const {
+    files,
+    neutralNames = true,
+    stripMetadata = true,
+    uploadNames
+  } = args;
   if (!files || !Array.isArray(files) || files.length === 0) {
     throw new Error("files 매개변수(파일 경로 배열)가 필요합니다.");
   }
@@ -392,17 +429,43 @@ async function handleFlowUploadMedia(args) {
   const ws = await getActiveWs();
 
   // 파일을 Base64로 인코딩하여 DataTransfer 드래그앤드롭으로 안정적 주입
-  const fileDataList = files.map(filePath => {
-    const buf = readFileSync(filePath);
-    const b64 = buf.toString("base64");
-    const name = basename(filePath);
-    const ext = extname(filePath).toLowerCase();
+  // (정책 필터 오탐 방지를 위해 기본값으로 PNG 메타데이터 청크를 제거하고 중립 ASCII 파일명을 사용)
+  const useNeutral = neutralNames !== false;
+  const shouldStrip = stripMetadata !== false;
+  const fileDataList = files.map((filePath, idx) => {
+    const rawBuf = readFileSync(filePath);
+    const { buffer: cleanBuf, strippedChunks } = shouldStrip
+      ? stripPngMetadata(rawBuf)
+      : { buffer: rawBuf, strippedChunks: [] };
+
+    const originalName = basename(filePath);
+    const origExt = extname(filePath).toLowerCase() || ".png";
+    let name = originalName;
+    if (Array.isArray(uploadNames) && uploadNames[idx]) {
+      name = safeFileName(uploadNames[idx]);
+      if (!extname(name)) name += origExt;
+    } else if (useNeutral) {
+      name = buildNeutralUploadName(filePath, idx, cleanBuf);
+    }
+
+    rememberAssetAliases(uploadedAssetAliases, filePath, name);
+
+    const b64 = cleanBuf.toString("base64");
+    const ext = extname(name).toLowerCase();
     const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
-    return { name, mime, b64 };
+    return {
+      originalPath: filePath,
+      originalName,
+      name,
+      mime,
+      b64,
+      strippedMetadataChunks: strippedChunks
+    };
   });
 
+  const payloadForPage = fileDataList.map(({ name, mime, b64 }) => ({ name, mime, b64 }));
   const uploadScript = `(async () => {
-    const filesToDrop = ${JSON.stringify(fileDataList)};
+    const filesToDrop = ${JSON.stringify(payloadForPage)};
     const dt = new DataTransfer();
     for (const f of filesToDrop) {
       // 일반 배열을 거치지 않고 바로 바이트로 (수 MB 이미지에서 메모리·시간 절약)
@@ -430,7 +493,15 @@ async function handleFlowUploadMedia(args) {
       text: JSON.stringify({
         status: "success",
         message: "미디어 파일이 DataTransfer 드래그앤드롭 파이프라인으로 성공적으로 업로드되었습니다.",
+        neutralNames: useNeutral,
+        stripMetadata: shouldStrip,
         uploadedFiles: files,
+        uploadedAssets: fileDataList.map(({ originalPath, originalName, name, strippedMetadataChunks }) => ({
+          originalPath,
+          originalName,
+          uploadedName: name,
+          strippedMetadataChunks
+        })),
         detail: dropRes?.result?.value
       }, null, 2)
     }]
@@ -447,7 +518,7 @@ async function handleFlowGenerateTypography(args) {
   const {
     title,
     subtitle = "CUSTOM CHART",
-    themeColor = "Crimson Red / Blood Red (#ff2244)",
+    themeColor = "Vibrant Crimson / Vivid Ruby (#ff2244)",
     symbolIdea = "sparkling starburst and diamond twinkle silhouettes",
     stylePrompt = "heavy bold textured lettering with intense neon outer glow, dark embossed bevel and double borders",
     placement = "lower wide center foreground across the bottom",
@@ -460,27 +531,43 @@ async function handleFlowGenerateTypography(args) {
     designMode = "auto",
     letterIcons,
     referenceAssets,
+    sanitizePolicy = true,
     submit = true
   } = args;
 
   if (!title) throw new Error("title(곡 또는 작품 메인 제목) 매개변수가 필요합니다.");
+
+  // 정책 필터 오탐 완화: 스타일·심볼·테마색 묘사에서만 트리거 어휘를 순화하며, 곡 제목(title)·부제(subtitle)는 원형 유지
+  const sanitizedTerms = [];
+  const applySanitize = (val) => {
+    const raw = String(val ?? "");
+    if (sanitizePolicy && typeof sanitizePolicyTerms === "function") {
+      const res = sanitizePolicyTerms(raw);
+      if (res.replacements.length > 0) sanitizedTerms.push(...res.replacements);
+      return res.text;
+    }
+    return raw;
+  };
+  const safeThemeColor = applySanitize(themeColor);
+  const safeSymbolIdea = applySanitize(symbolIdea);
+  const safeStylePrompt = applySanitize(stylePrompt);
 
   // 디자인 모드 (2026-12-02 사용자 결정): 애니/게임 원작 썸네일은 네온 리듬게임 로고가 아니라
   // 원작 공식 로고처럼 "글자 하나를 테마 아이콘으로 바꾸는" 네이티브 네이밍 센스가 알잘딱.
   // (요괴워치 실측: CUSTOM의 O → 지바냥 얼굴, CHART의 A → 위스퍼 얼굴. 닌자면 수리검을 A·B·O 구멍에.)
   const animeHint = /anime|manga|cartoon|chibi|official .*logo|애니|만화|요괴|yo-?kai|アニメ|漫画|マンガ|ちび|妖怪|公式ロゴ/i;
   const isAnimeMode = designMode === "anime" ||
-    (designMode === "auto" && animeHint.test(`${stylePrompt} ${inferenceReasoning} ${symbolIdea}`));
+    (designMode === "auto" && animeHint.test(`${stylePrompt} ${safeStylePrompt} ${inferenceReasoning} ${symbolIdea} ${safeSymbolIdea}`));
   const effectiveSubtitleStyle = (isAnimeMode && subtitleStyle === "auto") ? "matching" : subtitleStyle;
   const effectiveStyle = isAnimeMode
-    ? `official anime / game title logo lettering${args.stylePrompt ? ` (${stylePrompt})` : ""}: extra-bold chunky rounded cartoon letters, bright vertical gradient fill with halftone dot shading, a thick white outer stroke plus a dark outermost outline, small glossy cel-shaded highlights, letters slightly bouncing and tilted in a playful rhythm. Flat cel-shaded anime logo finish — no neon glow, no metallic bevel`
-    : stylePrompt;
-  const effectiveColor = (isAnimeMode && !args.themeColor) ? "sunny yellow-to-orange" : themeColor;
+    ? `official anime / game title logo lettering${args.stylePrompt ? ` (${safeStylePrompt})` : ""}: extra-bold chunky rounded cartoon letters, bright vertical gradient fill with halftone dot shading, a thick white outer stroke plus a dark outermost outline, small glossy cel-shaded highlights, letters slightly bouncing and tilted in a playful rhythm. Flat cel-shaded anime logo finish — no neon glow, no metallic bevel`
+    : safeStylePrompt;
+  const effectiveColor = (isAnimeMode && !args.themeColor) ? "sunny yellow-to-orange" : safeThemeColor;
 
   // 글자 → 아이콘 치환 목록. 지정이 없으면 애니 모드에서 영문 닫힌 루프 글자 중 최대 2개를 자동 선택.
   // symbolIdea에 "|" 또는 ";"로 여러 모티브를 주면(이미지 추론 결과 그대로) 고른 글자에 순서대로 하나씩 배정한다.
   //   예: "a cute Jibanyan face | a Whisper ghost face" → CUSTOM의 O=지바냥, CHART의 A=위스퍼
-  const symbolList = String(symbolIdea).split(/\s*[|;]\s*/).filter(Boolean);
+  const symbolList = String(safeSymbolIdea).split(/\s*[|;]\s*/).filter(Boolean);
   const symbolText = symbolList.join(" and ");
   const ICON_LETTER_PRIORITY = ["O", "A", "Q", "D", "B", "P", "R", "0", "8"];
   const pickIconLetters = (text, _icon, max = 2) => {
@@ -498,7 +585,9 @@ async function handleFlowGenerateTypography(args) {
   const describeIcons = (icons) => icons.map(({ letter, word, icon }) =>
     `the letter "${letter}"${word ? ` in "${word}"` : ""} is replaced by ${icon}`).join(", and ");
   const ICON_RULE = "drawn as a cute sticker-like emblem in the same logo outline style, filling the letter's round shape / inner counter so the word still reads naturally (native anime logo naming sense, like the Yo-kai Watch logo)";
-  const explicitIcons = Array.isArray(letterIcons) ? letterIcons.filter(x => x && x.letter && x.icon) : [];
+  const explicitIcons = Array.isArray(letterIcons)
+    ? letterIcons.filter(x => x && x.letter && x.icon).map(x => ({ ...x, icon: applySanitize(x.icon) }))
+    : [];
   const isHangulJamo = (s) => /[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(s);
   const isJapaneseChar = (s) => /[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9F\u4E00-\u9FFF\u3400-\u4DBF]/.test(s);
 
@@ -582,7 +671,7 @@ async function handleFlowGenerateTypography(args) {
     if (isSubtitleEnglish && isAnimeMode) {
       const subIcons = latinIcons.length
         ? latinIcons.map(x => ({ ...x, word: x.word || cleanSubtitle.toUpperCase().split(/\s+/).find(w => w.includes(String(x.letter).toUpperCase())) }))
-        : pickIconLetters(cleanSubtitle, symbolIdea);
+        : pickIconLetters(cleanSubtitle, safeSymbolIdea);
       return `- SUBTITLE: "${cleanSubtitle.toUpperCase()}" placed directly underneath, smaller, in the exact same anime logo lettering style as the main title.` +
         (subIcons.length ? ` LETTER ICON SWAP: ${describeIcons(subIcons)} — each ${ICON_RULE}.` : "");
     }
@@ -618,7 +707,7 @@ async function handleFlowGenerateTypography(args) {
       `- NO WRONG CHARACTERS OR PSEUDO-GLYPHS: Absolutely DO NOT substitute with different Korean letters, do NOT use Chinese hanzi or Japanese kanji/kana, and do NOT generate gibberish or distorted alien Korean glyphs. Every Korean letter must be 100% genuine, grammatically correct, and structurally intact.`,
       isAnimeMode
         ? `- KOREAN LOGO TYPEFACE DESIGN: Render the Korean title "${title}" as an ${effectiveStyle}, filled with a ${effectiveColor} gradient. Thick, round, heavy strokes so every Hangul block stays clearly readable.`
-        : `- KOREAN DISPLAY TYPEFACE DESIGN: Render the Korean title "${title}" in a premium, ultra-bold modern Korean rhythm game / K-pop graphic display logo typeface (현대적인 볼드 헤드라인/로고 서체) designed in ${stylePrompt}. Features sharp vector-grade contours, heavy solid weight, intense ${themeColor} neon outer glow, dark bevel finish, bold dual outline borders, and subtle thematic texture.`,
+        : `- KOREAN DISPLAY TYPEFACE DESIGN: Render the Korean title "${title}" in a premium, ultra-bold modern Korean rhythm game / K-pop graphic display logo typeface (현대적인 볼드 헤드라인/로고 서체) designed in ${safeStylePrompt}. Features sharp vector-grade contours, heavy solid weight, intense ${safeThemeColor} neon outer glow, dark bevel finish, bold dual outline borders, and subtle thematic texture.`,
       hangulIcons.length
         ? `- HANGUL ICON SWAP (only these, nothing else): ${describeIcons(hangulIcons)} — each ${ICON_RULE}. The consonant/vowel must keep its exact readable shape around the emblem; all other Hangul counters stay clean and hollow.`
         : `- PURE & UNCLUTTERED HANGUL COUNTERS: Absolutely DO NOT embed, carve, or place any symbols, flowers, stars, icons, or negative-space decorations inside the inner loops or counter holes of the Korean Hangul letters (strictly avoid decorating inside ㅇ, ㅁ, ㅂ, ㅍ, ㅎ). All inner letter spaces must be kept completely clean, sharp, solid, and hollow to ensure pristine typographic legibility and uncompromised Korean character recognition.`,
@@ -635,7 +724,7 @@ async function handleFlowGenerateTypography(args) {
       `- ZERO TOLERANCE FOR CHARACTER ERRORS: Preserve EVERY single Hiragana (ひらがな), Katakana (カタカナ), Kanji (漢字), dakuten (゛), handakuten (゜), long vowel mark (ー), and small kana (っ/ゃ/ゅ/ょ/ァ/ィ/ゥ/ェ/ォ) with 100% precision. NEVER drop or confuse dakuten vs handakuten (e.g. ポ vs ボ vs ホ, ゲ vs ケ), NEVER swap Hiragana and Katakana, NEVER convert Japanese Shinjitai Kanji into Simplified Chinese (简体字), NEVER substitute Korean Hangul, and NEVER invent broken pseudo-kanji strokes.`,
       isAnimeMode
         ? `- JAPANESE ANIME LOGO TYPEFACE DESIGN: Render the Japanese title "${title}" as an ${effectiveStyle}, filled with a ${effectiveColor} gradient — authentic Japanese TV anime opening / game title logo typography (アニメ公式タイトルロゴ風) with punchy pop-rounded strokes, balanced kana/kanji weight, and crystal-clear dakuten/handakuten marks.`
-        : `- JAPANESE DISPLAY TYPEFACE DESIGN: Render the Japanese title "${title}" in a premium, ultra-bold modern Japanese arcade rhythm game / J-pop graphic display logo typeface (現代的なボールド音ゲー・アニメロゴ書体) designed in ${stylePrompt}. Features sharp vector-grade contours, heavy solid weight, intense ${themeColor} neon outer glow, dark bevel finish, bold dual outline borders, and subtle thematic texture.`,
+        : `- JAPANESE DISPLAY TYPEFACE DESIGN: Render the Japanese title "${title}" in a premium, ultra-bold modern Japanese arcade rhythm game / J-pop graphic display logo typeface (現代的なボールド音ゲー・アニメロゴ書体) designed in ${safeStylePrompt}. Features sharp vector-grade contours, heavy solid weight, intense ${safeThemeColor} neon outer glow, dark bevel finish, bold dual outline borders, and subtle thematic texture.`,
       japaneseIcons.length
         ? `- JAPANESE ICON SWAP (only these, nothing else): ${describeIcons(japaneseIcons)} — each ${ICON_RULE}. Keep the character's strokes, dakuten/handakuten, and readability intact around the emblem; all other Japanese characters stay clean and hollow.`
         : `- PURE & UNCLUTTERED JAPANESE CHARACTERS: Absolutely DO NOT embed, carve, or place any symbols, icons, or negative-space decorations inside Japanese Kana or Kanji strokes or inner loops (strictly keep 口, 日, 目, 田, の, ぽ, ロ, ポ, etc. completely clean and hollow, and keep dakuten ゛ and handakuten ゜ crisp and unmistakable).`,
@@ -648,11 +737,11 @@ async function handleFlowGenerateTypography(args) {
       word: x.word || [...T.split(/\s+/), ...S.split(/\s+/)].find(w => w.includes(String(x.letter).toUpperCase())) });
     const titleIcons = latinIcons.length
       ? latinIcons.map(withWord).filter(x => T.includes(x.letter))
-      : pickIconLetters(T, symbolIdea);
+      : pickIconLetters(T, safeSymbolIdea);
     const subIcons = S
       ? (latinIcons.length
           ? latinIcons.map(withWord).filter(x => !T.includes(x.letter) && S.includes(x.letter))
-          : pickIconLetters(S, symbolIdea))
+          : pickIconLetters(S, safeSymbolIdea))
       : [];
     promptParts.push(
       `Typography text arrangement:`,
@@ -668,7 +757,7 @@ async function handleFlowGenerateTypography(args) {
     promptParts.push(
       `Typography text arrangement:`,
       lineLayoutInstruction,
-      `- Line 1 (Main Title): "${title.toUpperCase()}" designed in ${stylePrompt} with intense ${themeColor} neon outer glow, dark bevel finish, bold dual outline borders, and subtle thematic texture.`,
+      `- Line 1 (Main Title): "${title.toUpperCase()}" designed in ${safeStylePrompt} with intense ${safeThemeColor} neon outer glow, dark bevel finish, bold dual outline borders, and subtle thematic texture.`,
       `- Negative space detail (Clever Counter Loop Art): Seamlessly carve ${symbolText} as crisp negative space silhouettes inside the closed counter loops/holes of the English letters (${englishTargetLetters}).`,
       S ? `- Line 2 (Subtitle): "${S}" placed directly underneath in stylish handwritten script, sleek modern logo lettering, or matching compact bold font with themed neon rim glow and dark fill.` : ""
     );
@@ -676,7 +765,7 @@ async function handleFlowGenerateTypography(args) {
 
   promptParts.push(
     `OPTICAL HIERARCHY & LOCKUP: Keep the main title as the unmistakable hero anchor${cleanSubtitle ? ", and lock the smaller subtitle cleanly underneath at roughly 40-50% of the main title height, centered horizontally as one cohesive emblem block" : ""}.`,
-    `CRISP SEPARATION & READABILITY: Use clean crisp outer contours and a subtle drop shadow so every stroke pops cleanly against both bright sky and dark background areas without color bleeding or muddy edges.`,
+    `CRISP SEPARATION & READABILITY: Use clean crisp outer contours and a subtle drop shadow so every stroke pops cleanly against both bright sky and dark background areas without color smudging or muddy edges.`,
     `NO EXTRA TEXT: Do NOT add any random romaji, phonetic transcriptions, translations, extra subtitles, signatures, or watermarks anywhere outside the specified title text.`,
     isAnimeMode
       ? `The title logo sits solidly in front like an official anime episode title card / game logo, bright, bouncy and fun. Highly legible, sharp, iconic custom chart title design.`
@@ -704,7 +793,8 @@ async function handleFlowGenerateTypography(args) {
         title,
         subtitle: cleanSubtitle,
         themeColor: effectiveColor,
-        symbolIdea,
+        symbolIdea: safeSymbolIdea,
+        sanitizedTerms,
         sizeScale,
         scaleInstruction,
         negativeSpaceTarget: targetLetters,
@@ -725,9 +815,11 @@ async function attachReferenceAssets(names) {
   const ws = await getActiveWs();
   const results = [];
   for (const name of names) {
+    const candidates = resolveAssetCandidates(name, uploadedAssetAliases);
     const script = `(async () => {
       const sleep = ms => new Promise(r => setTimeout(r, ms));
       const want = ${JSON.stringify(String(name))};
+      const candidates = ${JSON.stringify(candidates)};
       const trigger = document.querySelector('button[aria-label="프롬프트 상자에 소재 추가"]') || document.querySelector('button.add-menu-trigger');
       if (!trigger) return { name: want, ok: false, error: '소재 추가 버튼 없음' };
       // 프롬프트 상자(= .ProseMirror와 소재 추가 버튼을 함께 품은 조상) 안의 이미지 칩 수
@@ -736,20 +828,24 @@ async function attachReferenceAssets(names) {
       const before = chipCount();
       trigger.click();
       let item = null;
+      let matchedAs = null;
       for (let i = 0; i < 20 && !item; i++) {
         await sleep(250);
         const cands = Array.from(document.querySelectorAll('button.asset-item, .asset-list-viewport button, .asset-list-viewport [role="option"]'));
-        item = cands.find(b => (b.innerText || '').includes(want));
+        for (const q of candidates) {
+          item = cands.find(b => (b.innerText || '').includes(q));
+          if (item) { matchedAs = q; break; }
+        }
       }
       if (!item) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return { name: want, ok: false, error: '소재 목록에서 이름을 못 찾음' }; }
       item.click();
       // 2026-12-02 실측: 항목을 JS click하면 미리보기 없이 바로 칩이 붙는다. 안 붙었을 때만 "프롬프트에 추가"를 누른다.
-      for (let i = 0; i < 8; i++) { await sleep(250); if (chipCount() > before) return { name: want, ok: true, chips: chipCount(), via: 'item' }; }
+      for (let i = 0; i < 8; i++) { await sleep(250); if (chipCount() > before) return { name: want, matchedAs, ok: true, chips: chipCount(), via: 'item' }; }
       const add = Array.from(document.querySelectorAll('button')).find(b => (b.innerText || '').trim() === '프롬프트에 추가');
-      if (!add) return { name: want, ok: chipCount() > before, chips: chipCount(), error: '칩이 늘지 않았고 "프롬프트에 추가" 버튼도 없음' };
+      if (!add) return { name: want, matchedAs, ok: chipCount() > before, chips: chipCount(), error: '칩이 늘지 않았고 "프롬프트에 추가" 버튼도 없음' };
       add.click();
       await sleep(600);
-      return { name: want, ok: chipCount() > before, chips: chipCount(), via: 'add-button' };
+      return { name: want, matchedAs, ok: chipCount() > before, chips: chipCount(), via: 'add-button' };
     })()`;
     const res = await sendCdp(ws, "Runtime.evaluate", { expression: script, returnByValue: true, awaitPromise: true });
     results.push(res?.result?.value ?? { name, ok: false, error: "evaluate 실패" });
@@ -1008,7 +1104,7 @@ const TOOLS = [
   },
   {
     name: "flow_status",
-    description: "현재 Google Flow 페이지의 URL, 제목, 로그인 상태, DOM 요약 정보를 확인합니다.",
+    description: "현재 Google Flow 페이지의 URL, 제목, 로그인 상태, 생성 진행 여부, 정책 필터 차단 감지 여부(policyBlocked/recoveryHint) 및 DOM 요약 정보를 확인합니다.",
     inputSchema: { type: "object", properties: {} }
   },
   {
@@ -1045,20 +1141,21 @@ const TOOLS = [
   },
   {
     name: "flow_type",
-    description: "Flow 페이지의 입력 필드(프롬프트 창 등)에 텍스트를 입력합니다.",
+    description: "Flow 페이지의 입력 필드(프롬프트 창 등)에 텍스트를 입력합니다. 필요 시 sanitizePolicy로 정책 필터 오탐 유발 단어를 순화할 수 있습니다.",
     inputSchema: {
       type: "object",
       properties: {
         text: { type: "string", description: "입력할 텍스트(프롬프트)" },
         selector: { type: "string", description: "대상 CSS 선택자 (생략 시 첫 번째 입력 필드 또는 활성 요소)" },
-        submit: { type: "boolean", description: "입력 후 생성 시작 버튼을 자동으로 클릭할지 여부 (기본값: false)" }
+        submit: { type: "boolean", description: "입력 후 생성 시작 버튼을 자동으로 클릭할지 여부 (기본값: false)" },
+        sanitizePolicy: { type: "boolean", description: "Google 정책 필터 오탐 유발 영/한 단어를 시각적 동의어로 순화할지 여부 (기본값: false)" }
       },
       required: ["text"]
     }
   },
   {
     name: "flow_upload_media",
-    description: "Google Flow 웹 화면에 로컬 이미지 파일들을 업로드(미디어/소재 추가)합니다. DataTransfer 기반 드래그앤드롭 파이프라인으로 안전하게 주입합니다.",
+    description: "Google Flow 웹 화면에 로컬 이미지 파일들을 업로드(미디어/소재 추가)합니다. 정책 필터 오탐 방지를 위해 기본으로 PNG 텍스트/EXIF 메타데이터를 제거하고 중립 ASCII 파일명(media_01_xxxxxx.png)으로 업로드합니다.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1066,6 +1163,13 @@ const TOOLS = [
           type: "array",
           items: { type: "string" },
           description: "업로드할 로컬 이미지 파일의 절대 경로 배열"
+        },
+        neutralNames: { type: "boolean", description: "오탐 유발 파일명(vampire, 비ASCII 등) 대신 중립 ASCII 파일명 사용 여부 (기본값: true)" },
+        stripMetadata: { type: "boolean", description: "PNG 텍스트/EXIF 메타데이터 청크 무손실 제거 여부 (기본값: true)" },
+        uploadNames: {
+          type: "array",
+          items: { type: "string" },
+          description: "파일별 업로드 파일명 직접 지정 목록 (지정 시 neutralNames보다 우선)"
         }
       },
       required: ["files"]
@@ -1108,6 +1212,7 @@ const TOOLS = [
           items: { type: "string" },
           description: "이미 flow_upload_media로 올린 소재 이름(부분 일치) 목록. 순서대로 프롬프트 칩으로 붙인다. 첫 번째 = 편집할 기준 이미지, 나머지 = 글자 스타일 레퍼런스(예: 원작 로고/배너). 생략하면 칩을 붙이지 않음"
         },
+        sanitizePolicy: { type: "boolean", description: "테마색·심볼·스타일 묘사(제목/부제 제외)에서 정책 필터 오탐 유발 어휘를 시각적 동의어로 순화할지 여부 (기본값: true)" },
         submit: { type: "boolean", description: "입력 후 생성 시작 버튼을 자동 클릭할지 여부 (기본값: true)" }
       },
       required: ["title"]

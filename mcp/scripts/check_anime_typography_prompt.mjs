@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sanitizePolicyTerms } from "../safety.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(join(here, "..", "index.mjs"), "utf8");
@@ -16,8 +17,8 @@ for (; i < src.length; i++) {
 const fnSrc = src.slice(start, i + 1);
 const handleFlowType = async () => ({ stub: true });
 const attachReferenceAssets = async (names) => names.map(name => ({ name, ok: true, stub: true }));
-const fn = new Function("handleFlowType", "attachReferenceAssets",
-  `${fnSrc}; return handleFlowGenerateTypography;`)(handleFlowType, attachReferenceAssets);
+const fn = new Function("handleFlowType", "attachReferenceAssets", "sanitizePolicyTerms",
+  `${fnSrc}; return handleFlowGenerateTypography;`)(handleFlowType, attachReferenceAssets, sanitizePolicyTerms);
 
 const cases = [
   ["한글 + 요괴워치 (명시 아이콘 + 레퍼런스)", {
