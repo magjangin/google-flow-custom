@@ -7,7 +7,11 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <Version>1.0.0</Version>
+    <Version>1.2.0</Version>
+    <!-- 게시 폴더에 패키지의 pdb·xml(libSkiaSharp.pdb 84MB 등 약 100MB)이 섞이지 않게 한다. -->
+    <CopyDebugSymbolFilesFromPackages>false</CopyDebugSymbolFilesFromPackages>
+    <CopyDocumentationFilesFromPackages>false</CopyDocumentationFilesFromPackages>
+    <AllowedReferenceRelatedFileExtensions>none</AllowedReferenceRelatedFileExtensions>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
@@ -35,4 +39,11 @@
   <ItemGroup>
     <EmbeddedResource Include="Scripts\flow-custom.js" />
   </ItemGroup>
+
+  <!-- SkiaSharp·HarfBuzzSharp 네이티브 pdb는 네이티브 자산으로 따라와 위 설정으로 안 빠진다. 게시 목록에서 직접 뺀다. -->
+  <Target Name="DropPdbFromPublish" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
 </Project>
