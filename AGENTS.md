@@ -88,3 +88,13 @@ dotnet publish "google flow custom/google flow custom.csproj" -c Release -r win-
 | [typography-pipeline.md](docs/handover/typography-pipeline.md) | `flow_generate_typography`, 한글 철자 보호, 크기 스케일, 상단/하단 배치, `FACE_RULE`, Claude Code 실행 절차를 수정·실행할 때 |
 | [watermark-removal.md](docs/handover/watermark-removal.md) | `Scripts/remove_watermark.py`, 템플릿 매칭 임계값, 흰 배경 고리 별, `adb-mcp` 호환성을 다룰 때 |
 | [audit-2026-11-28.md](docs/handover/audit-2026-11-28.md) | 2차 감사에서 수정한 버그·병목·보안 점검·MCP 검증 절차를 확인할 때 |
+
+---
+
+## 2026-12-06 영상 생성 MCP 강화 (`mcp/index.mjs`)
+- **`flow_configure_settings`:** 설정 팝오버(`button[aria-label="설정 트리거"]`)를 열어 `mode`(`image`/`video`), `videoSource`(`frames`/`ingredients`), `aspectRatio`(`16:9`/`9:16`), `resolution`(`360p`/`720p`), `count`(`1`~`4`), `model`을 설정.
+- **`flow_generate_video`:** 로컬 이미지 업로드(`files`) + 소재 칩 첨부(`referenceAssets`) + 동영상 `x4` 설정 + **한국어 대사 80% 확률(`koreanDialogueChance: 0.8`)** + **자연스러움 우선 프롬프트(`motionStyle: "natural"` 기본 — 원화·비율 보존, 과장/왜곡 억제, 미세 호흡·눈 깜빡임·부드러운 바람·안정 카메라, 자연스러운 립싱크)** 조립(`buildVideoPrompt`) 및 제출을 원스톱으로 실행.
+- **`flow_download_videos`:** 화면의 `<video>` 요소를 `Downloads/GoogleFlow_Downloads`에 `.mp4`로 저장.
+- **`flow_status` 개선:** 긴 프롬프트·4개 배치에서도 생성 진행률(`%`)이 `tail` 밖으로 밀리지 않도록 `bodyText` 전체에서 `%` 감지.
+- **이미지/타이포그래피 vs 영상 도구 분리:** `TOOLS` 스키마에 `[이미지/썸네일/자켓 전용]`(`flow_generate_typography`, `flow_download_images`, `flow_remove_watermarks`)과 `[영상/모션 클립 전용]`(`flow_generate_video`, `flow_download_videos`) 역할을 명시적으로 분리하고, `flow_generate_typography` 제출 시 `mode: "image"` 자동 복귀를 보장해 모드 혼용을 차단.
+- **검증:** `node mcp/scripts/check_video_generation.mjs` (10,000회 몬테카를로 시뮬레이션 80% 확률·정책 순화 검증).

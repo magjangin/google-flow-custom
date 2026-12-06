@@ -74,6 +74,7 @@ function runWatermarkRemover(targetPath, isDir = false, deleteOriginal = true, o
 }
 
 let activeWs = null;
+let activePort = DEFAULT_PORT;
 let nextReqId = 1;
 const uploadedAssetAliases = new Map();
 
@@ -88,6 +89,7 @@ async function getPages(port = DEFAULT_PORT) {
 }
 
 async function ensureAppRunning(port = DEFAULT_PORT) {
+  activePort = port;
   let pages = await getPages(port);
   if (pages && pages.length > 0) return { port, pages };
 
@@ -119,10 +121,13 @@ async function ensureAppRunning(port = DEFAULT_PORT) {
     }
   }
 
-  throw new Error("Google Flow Custom 앱을 시작했으나 CDP 포트 응답을 받지 못했습니다.");
+  throw new Error(
+    `Google Flow Custom 앱을 시작했으나 CDP 포트(${port}) 응답을 받지 못했습니다. ` +
+    "이미 수동으로 실행 중인 Google Flow Custom 창이 있다면 먼저 닫고 다시 flow_launch를 호출해 주세요."
+  );
 }
 
-async function getActiveWs(port = DEFAULT_PORT) {
+async function getActiveWs(port = activePort) {
   if (activeWs && activeWs.readyState === WebSocket.OPEN) {
     return activeWs;
   }
@@ -202,30 +207,50 @@ async function handleFlowLaunch(args) {
   };
 }
 
-async function handleFlowStatus() {
+async function handleFlowStatus(args) {
   const ws = await getActiveWs();
-  const evalRes = await sendCdp(ws, "Runtime.evaluate", {
-    expression: `(() => {
-      const bodyText = document.body ? document.body.innerText : '';
-      const tail = bodyText.slice(-800);
-      const stopBtn = document.querySelector('[aria-label*="중지"], [aria-label*="Stop"]');
-      return {
-        url: location.href,
-        title: document.title,
-        isLoginNeeded: location.hostname === 'accounts.google.com',
-        isFlow: location.hostname === 'flow.google.com',
-        isGenerating: /\\b\\d{1,2}%/.test(tail) || !!stopBtn,
-        bodyTextSnippet: bodyText.slice(0, 300),
-        bodyTailSnippet: tail
-      };
-    })()`,
-    returnByValue: true
-  });
+  const wait = args?.wait === true;
+  const timeoutMs = Math.min(Math.max(Number(args?.timeoutMs) || 60000, 1000), 180000);
+  const pollIntervalMs = Math.min(Math.max(Number(args?.pollIntervalMs) || 2000, 500), 10000);
 
-  const val = evalRes?.result?.value;
-  const payload = val && typeof val === "object"
-    ? { ...val, ...detectPolicyBlock(val.bodyTailSnippet || val.bodyTextSnippet || "") }
-    : evalRes;
+  async function readStatusOnce() {
+    const evalRes = await sendCdp(ws, "Runtime.evaluate", {
+      expression: `(() => {
+        const bodyText = document.body ? document.body.innerText : '';
+        const tail = bodyText.slice(-800);
+        const stopBtn = document.querySelector('[aria-label*="중지"], [aria-label*="Stop"]');
+        return {
+          url: location.href,
+          title: document.title,
+          isLoginNeeded: location.hostname === 'accounts.google.com',
+          isFlow: location.hostname === 'flow.google.com',
+          isGenerating: /\b\d{1,2}%/.test(bodyText) || !!stopBtn,
+          bodyTextSnippet: bodyText.slice(0, 300),
+          bodyTailSnippet: tail
+        };
+      })()`,
+      returnByValue: true
+    });
+
+    const val = evalRes?.result?.value;
+    return val && typeof val === "object"
+      ? { ...val, ...detectPolicyBlock(val.bodyTailSnippet || val.bodyTextSnippet || "") }
+      : evalRes;
+  }
+
+  let payload = await readStatusOnce();
+  if (wait && payload && typeof payload === "object") {
+    const start = Date.now();
+    while (payload.isGenerating && !payload.policyBlocked && (Date.now() - start < timeoutMs)) {
+      await new Promise(r => setTimeout(r, pollIntervalMs));
+      payload = await readStatusOnce();
+    }
+    payload = {
+      ...payload,
+      waitedMs: Date.now() - start,
+      timedOut: Boolean(payload.isGenerating && !payload.policyBlocked && (Date.now() - start >= timeoutMs))
+    };
+  }
 
   return {
     content: [{
@@ -773,6 +798,10 @@ async function handleFlowGenerateTypography(args) {
   );
 
   const prompt = promptParts.filter(Boolean).join(" ");
+  // 직전 작업이 동영상 모드였더라도 타이포그래피/썸네일 생성은 항상 이미지 모드를 보장한다.
+  if (submit && typeof handleFlowConfigureSettings === "function") {
+    await handleFlowConfigureSettings({ mode: "image" });
+  }
   // 참조 이미지 칩 첨부 (2026-12-02 실측: 업로드만으로는 프롬프트에 안 붙어서 "소재 추가" 메뉴로 직접 붙여야 했음)
   const attachRes = refList.length ? await attachReferenceAssets(refList) : null;
   const typeRes = await handleFlowType({ selector: ".ProseMirror", text: prompt, submit });
@@ -853,6 +882,433 @@ async function attachReferenceAssets(names) {
   return results;
 }
 
+const DEFAULT_KOREAN_DIALOGUE_POOL = [
+  "와, 이 바람 진짜 기분 좋다!",
+  "잠깐만, 나만 이렇게 두근거리는 거야?",
+  "헤헤, 드디어 시작해 볼까!",
+  "어라? 방금 뭐가 지나간 것 같은데…",
+  "이 순간을 얼마나 기다렸는지 몰라!",
+  "같이 가자, 지금 아니면 늦어!",
+  "우와, 꽃잎이 진짜 예쁘게 날린다!",
+  "좋아, 오늘 분위기는 완전 내 편이네!"
+];
+
+/**
+ * 영상 프롬프트를 조립한다. koreanDialogueChance(기본 0.8) 확률로 한국어 대사 지시문을 포함한다.
+ * motionStyle="natural"(기본)은 참조 이미지 원화/비율 유지, 부드러운 미세 움직임, 안정적인 카메라로 부자연스러운 변형을 줄인다.
+ */
+function buildVideoPrompt({
+  prompt,
+  koreanDialogue,
+  koreanDialogueChance = 0.8,
+  forceDialogue,
+  motionStyle = "natural",
+  ambientAudio = "gentle natural breeze and soft atmospheric ambience",
+  sanitizePolicy = true,
+  randomFn = Math.random
+}) {
+  const rawBase = String(prompt ?? "").trim();
+  if (!rawBase) {
+    throw new Error("prompt 매개변수가 필요합니다.");
+  }
+
+  const clampedChance = Math.max(0, Math.min(1, Number(koreanDialogueChance ?? 0.8)));
+  const roll = randomFn();
+  const includeDialogue = typeof forceDialogue === "boolean" ? forceDialogue : roll < clampedChance;
+
+  let basePrompt = rawBase;
+  let sanitizedTerms = [];
+  if (sanitizePolicy) {
+    const res = sanitizePolicyTerms(basePrompt);
+    basePrompt = res.text;
+    sanitizedTerms = res.replacements;
+  }
+
+  const consistencyRule =
+    "Preserve the exact character identity, facial features, outfit, proportions, and art style from the reference image cleanly without morphing or distortion.";
+  const motionDirective = motionStyle === "dynamic"
+    ? "Smooth fluid animation with lively movement, expressive hair and fabric motion, and cinematic camera flow."
+    : "Subtle, natural, fluid motion: gentle breathing, soft natural blinking, smooth unhurried hair and fabric sway in a mild breeze, gracefully drifting petals/particles, and a steady camera with clean frame-to-frame consistency.";
+
+  let selectedDialogue = null;
+  let finalPrompt = "";
+
+  if (includeDialogue) {
+    const customLine = String(koreanDialogue ?? "").trim();
+    selectedDialogue = customLine || DEFAULT_KOREAN_DIALOGUE_POOL[Math.floor(randomFn() * DEFAULT_KOREAN_DIALOGUE_POOL.length)];
+    finalPrompt = `${basePrompt}. ${consistencyRule} ${motionDirective} The character maintains a natural, relaxed expression with gentle, accurate lip-sync and speaks naturally in clear Korean voice: "${selectedDialogue}". Audio: ${ambientAudio}.`;
+  } else {
+    finalPrompt = `${basePrompt}. ${consistencyRule} ${motionDirective} No spoken dialogue. Audio: ${ambientAudio}.`;
+  }
+
+  return {
+    finalPrompt,
+    includeDialogue,
+    koreanDialogueChance: clampedChance,
+    motionStyle,
+    roll,
+    selectedDialogue,
+    sanitizedTerms
+  };
+}
+
+/**
+ * Flow 하단 설정 트리거 팝오버를 열어 모드(이미지/동영상), 동영상 소스(프레임/소재), 비율, 해상도, 개수(x1~x4), 모델을 설정한다.
+ */
+async function handleFlowConfigureSettings(args = {}) {
+  const {
+    mode,
+    videoSource,
+    aspectRatio,
+    resolution,
+    count,
+    model
+  } = args;
+
+  const ws = await getActiveWs();
+
+  const desiredRadios = [];
+  if (mode === "image") desiredRadios.push("이미지");
+  else if (mode === "video") desiredRadios.push("동영상");
+
+  if (videoSource === "frames") desiredRadios.push("프레임");
+  else if (videoSource === "ingredients") desiredRadios.push("소재");
+
+  if (aspectRatio === "16:9") desiredRadios.push("16:9");
+  else if (aspectRatio === "9:16") desiredRadios.push("9:16");
+
+  if (resolution === "360p") desiredRadios.push("360p");
+  else if (resolution === "720p") desiredRadios.push("720p");
+
+  if (count !== undefined && count !== null) {
+    const n = Math.max(1, Math.min(4, Math.round(Number(count))));
+    desiredRadios.push(`x${n}`);
+  }
+
+  const script = `(async () => {
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const trigger = document.querySelector('button[aria-label="설정 트리거"]') || document.querySelector('button.settings-trigger-button');
+    if (!trigger) return { success: false, error: '설정 트리거 버튼을 찾을 수 없습니다.' };
+
+    const isOpen = () => !!document.querySelector('.cdk-overlay-pane button[role="radio"]');
+    if (!isOpen()) {
+      trigger.click();
+      for (let i = 0; i < 15 && !isOpen(); i++) await sleep(100);
+    }
+    if (!isOpen()) return { success: false, error: '설정 팝오버가 열리지 않았습니다.' };
+
+    const applied = [];
+    const skipped = [];
+    const desired = ${JSON.stringify(desiredRadios)};
+
+    for (const label of desired) {
+      const radios = Array.from(document.querySelectorAll('.cdk-overlay-pane button[role="radio"]'));
+      const btn = radios.find(b => {
+        const txt = (b.innerText || '').trim().replace(/\\s+/g, ' ');
+        return txt === label || txt.endsWith(' ' + label) || txt.includes(label);
+      });
+      if (!btn) {
+        skipped.push({ label, reason: '버튼 없음' });
+        continue;
+      }
+      if (btn.getAttribute('aria-checked') === 'true') {
+        applied.push({ label, changed: false });
+      } else {
+        btn.click();
+        await sleep(180);
+        applied.push({ label, changed: true });
+      }
+    }
+
+    const wantModel = ${JSON.stringify(model ? String(model) : null)};
+    let modelResult = null;
+    if (wantModel) {
+      const modelTrigger = document.querySelector('.cdk-overlay-pane button[aria-label="모델 제품군 선택"]');
+      if (modelTrigger) {
+        modelTrigger.click();
+        await sleep(250);
+        const menuItems = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane button'));
+        const target = menuItems.find(el => el !== modelTrigger && (el.innerText || '').toLowerCase().includes(wantModel.toLowerCase()));
+        if (target) {
+          target.click();
+          await sleep(200);
+          modelResult = { selected: (target.innerText || '').trim().replace(/\\s+/g, ' ') };
+        } else {
+          modelResult = { error: '일치하는 모델을 찾지 못함: ' + wantModel };
+        }
+      } else {
+        modelResult = { error: '모델 선택 버튼을 찾지 못함' };
+      }
+    }
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await sleep(150);
+
+    return {
+      success: true,
+      applied,
+      skipped,
+      modelResult,
+      currentSummary: (trigger.innerText || '').trim().replace(/\\s+/g, ' ')
+    };
+  })()`;
+
+  const res = await sendCdp(ws, "Runtime.evaluate", {
+    expression: script,
+    returnByValue: true,
+    awaitPromise: true
+  });
+
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify(res?.result?.value ?? { success: false, error: "설정 evaluate 실패" }, null, 2)
+    }]
+  };
+}
+
+/**
+ * (선택) 로컬 이미지 업로드 + 소재 칩 첨부 + 동영상 4개(기본) 설정 + 한국어 대사 80% 확률 프롬프트 생성 및 제출
+ */
+async function handleFlowGenerateVideo(args = {}) {
+  const {
+    prompt,
+    files,
+    referenceAssets,
+    count = 4,
+    aspectRatio = "16:9",
+    resolution = "720p",
+    videoSource = "ingredients",
+    model,
+    koreanDialogue,
+    koreanDialogueChance = 0.8,
+    forceDialogue,
+    motionStyle = "natural",
+    ambientAudio = "gentle natural breeze and soft atmospheric ambience",
+    neutralNames = true,
+    stripMetadata = true,
+    sanitizePolicy = true,
+    submit = true
+  } = args;
+
+  let uploadedAssets = [];
+  let assetsToAttach = Array.isArray(referenceAssets) ? [...referenceAssets] : [];
+
+  if (Array.isArray(files) && files.length > 0) {
+    const uploadRes = await handleFlowUploadMedia({ files, neutralNames, stripMetadata });
+    const parsed = JSON.parse(uploadRes.content[0].text);
+    uploadedAssets = parsed.uploadedAssets || [];
+    if (assetsToAttach.length === 0) {
+      assetsToAttach = uploadedAssets.map(a => a.uploadedName);
+    }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+
+  const settingsRes = await handleFlowConfigureSettings({
+    mode: "video",
+    videoSource,
+    aspectRatio,
+    resolution,
+    count,
+    model
+  });
+  const settingsInfo = JSON.parse(settingsRes.content[0].text);
+
+  let attachedAssets = [];
+  if (assetsToAttach.length > 0) {
+    attachedAssets = await attachReferenceAssets(assetsToAttach);
+  }
+
+  const promptBuild = buildVideoPrompt({
+    prompt,
+    koreanDialogue,
+    koreanDialogueChance,
+    forceDialogue,
+    motionStyle,
+    ambientAudio,
+    sanitizePolicy
+  });
+
+  await handleFlowType({
+    text: promptBuild.finalPrompt,
+    submit,
+    sanitizePolicy: false
+  });
+
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        status: "success",
+        message: submit
+          ? `동영상 ${count}개 생성을 시작했습니다. (한국어 대사 포함: ${promptBuild.includeDialogue ? "예" : "아니오"}, 확률: ${Math.round(promptBuild.koreanDialogueChance * 100)}%)`
+          : "동영상 프롬프트 및 설정 입력을 완료했습니다.",
+        settings: settingsInfo,
+        uploadedAssets,
+        attachedAssets,
+        includeDialogue: promptBuild.includeDialogue,
+        koreanDialogueChance: promptBuild.koreanDialogueChance,
+        selectedDialogue: promptBuild.selectedDialogue,
+        sanitizedTerms: promptBuild.sanitizedTerms,
+        finalPrompt: promptBuild.finalPrompt
+      }, null, 2)
+    }]
+  };
+}
+
+/**
+ * 현재 Flow 작업 화면의 생성된 동영상들을 다운로드 폴더(Downloads/GoogleFlow_Downloads)에 .mp4로 저장한다.
+ * - 상세 화면(/edit/...)에 <video src>가 있으면 바로 수집하고,
+ * - 프로젝트 그리드 화면이면 썸네일(img.thumbnail) 카드를 순회하며 상세 화면에서 <video src>를 추출한 뒤 복귀한다.
+ */
+async function handleFlowDownloadVideos(args = {}) {
+  const ws = await getActiveWs();
+  const filenames = args?.filenames || [];
+  const filename = args?.filename || args?.outputName;
+  const prefix = args?.prefix || "Flow_Video";
+  const limit = args?.limit || 20;
+  const useTimestamp = args?.useTimestamp === true;
+
+  if (!existsSync(DOWNLOADS_DIR)) {
+    mkdirSync(DOWNLOADS_DIR, { recursive: true });
+  }
+
+  const collectScript = `(async () => {
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const collected = [];
+    const seen = new Set();
+
+    const grabVisibleVideos = () => {
+      const vids = Array.from(document.querySelectorAll('video'));
+      for (const v of vids) {
+        const src = v.currentSrc || v.src || v.querySelector('source')?.src;
+        if (src && !seen.has(src)) {
+          seen.add(src);
+          collected.push({ src, width: v.videoWidth || 0, height: v.videoHeight || 0 });
+        }
+      }
+    };
+
+    grabVisibleVideos();
+
+    if (collected.length === 0) {
+      const totalThumbs = Math.min(document.querySelectorAll('img.thumbnail').length, ${limit});
+      for (let i = 0; i < totalThumbs; i++) {
+        const thumbs = Array.from(document.querySelectorAll('img.thumbnail'));
+        const thumb = thumbs[i];
+        if (!thumb) break;
+        thumb.click();
+        let found = null;
+        for (let t = 0; t < 25 && !found; t++) {
+          await sleep(250);
+          const v = document.querySelector('video');
+          const src = v && (v.currentSrc || v.src || v.querySelector('source')?.src);
+          if (src) {
+            found = { src, width: v.videoWidth || 0, height: v.videoHeight || 0 };
+          }
+        }
+        if (found && !seen.has(found.src)) {
+          seen.add(found.src);
+          collected.push(found);
+        }
+        history.back();
+        for (let t = 0; t < 20 && document.querySelectorAll('img.thumbnail').length < totalThumbs; t++) {
+          await sleep(200);
+        }
+        await sleep(300);
+      }
+    }
+
+    return collected;
+  })()`;
+
+  const evalRes = await sendCdp(ws, "Runtime.evaluate", {
+    expression: collectScript,
+    returnByValue: true,
+    awaitPromise: true
+  });
+
+  const collected = evalRes?.result?.value || [];
+  if (!Array.isArray(collected) || collected.length === 0) {
+    return {
+      content: [{
+        type: "text",
+        text: JSON.stringify({ status: "warning", message: "다운로드할 동영상을 화면에서 찾지 못했습니다." }, null, 2)
+      }]
+    };
+  }
+
+  const savedFiles = [];
+  const errors = [];
+  for (let i = 0; i < Math.min(collected.length, limit); i++) {
+    const item = collected[i];
+    try {
+      let buf = null;
+      try {
+        const res = await fetch(item.src, { signal: AbortSignal.timeout(30000) });
+        if (res.ok) {
+          buf = Buffer.from(await res.arrayBuffer());
+        }
+      } catch { /* Node 직접 fetch 실패 시 브라우저 내부 fetch 폴백 */ }
+
+      if (!buf) {
+        const b64Res = await sendCdp(ws, "Runtime.evaluate", {
+          expression: `(async () => {
+            const res = await fetch(${JSON.stringify(item.src)});
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const blob = await res.blob();
+            return await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(String(reader.result).split(',')[1]);
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+          })()`,
+          returnByValue: true,
+          awaitPromise: true
+        });
+        const b64 = b64Res?.result?.value;
+        if (!b64) throw new Error("브라우저 fetch 실패");
+        buf = Buffer.from(b64, "base64");
+      }
+
+      const basePrefix = filename ? filename.replace(/\.[^.\\/]+$/, "") : prefix;
+      let fname = "";
+      if (collected.length === 1 && filename) {
+        fname = filename;
+      } else if (filenames && filenames[i]) {
+        fname = filenames[i];
+      } else if (useTimestamp) {
+        fname = `${basePrefix}_${Date.now()}_${i + 1}.mp4`;
+      } else {
+        fname = `${basePrefix}_${String(i + 1).padStart(2, "0")}.mp4`;
+      }
+      fname = safeFileName(fname);
+      if (!fname.toLowerCase().endsWith(".mp4")) fname += ".mp4";
+
+      const fullPath = join(DOWNLOADS_DIR, fname);
+      await writeFile(fullPath, buf);
+      savedFiles.push({ name: fname, path: fullPath, width: item.width, height: item.height, sizeBytes: buf.length });
+    } catch (e) {
+      errors.push({ index: i, src: item.src, error: e.message });
+    }
+  }
+
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        status: savedFiles.length > 0 ? "success" : "warning",
+        message: `${savedFiles.length}개의 동영상을 저장했습니다.`,
+        downloadsDir: DOWNLOADS_DIR,
+        downloadedCount: savedFiles.length,
+        savedFiles,
+        errors: errors.length > 0 ? errors : undefined
+      }, null, 2)
+    }]
+  };
+}
+
 async function handleFlowScreenshot(args) {
   const ws = await getActiveWs();
   const cdpRes = await sendCdp(ws, "Page.captureScreenshot", { format: "png" });
@@ -889,14 +1345,15 @@ async function handleFlowGetDownloads(args) {
   const files = listFiles(DOWNLOADS_DIR);
 
   const destFolder = args?.destinationFolder;
+  const copyCount = Math.min(Math.max(Number(args?.count) || 1, 1), 50);
   let copied = [];
   if (destFolder && files.length > 0) {
     if (!existsSync(destFolder)) mkdirSync(destFolder, { recursive: true });
-    // 가장 최근 파일 1개(또는 요청된 만큼) 복사
-    const latest = files[0];
-    const targetPath = join(destFolder, latest.name);
-    copyFileSync(latest.path, targetPath);
-    copied.push({ source: latest.path, destination: targetPath });
+    for (const file of files.slice(0, copyCount)) {
+      const targetPath = join(destFolder, file.name);
+      copyFileSync(file.path, targetPath);
+      copied.push({ source: file.path, destination: targetPath });
+    }
   }
 
   return {
@@ -984,7 +1441,7 @@ async function handleFlowDownloadImages(args) {
   // 1. 브라우저에서 이미지 base64 추출 스크립트 실행
   const extractScript = `(async () => {
     const imgs = Array.from(document.querySelectorAll('img')).filter(i => 
-      (i.naturalWidth === 1376 || i.width === 1376) || i.src.includes('/asb/')
+      (i.naturalWidth >= 512 && i.naturalHeight >= 512) || i.width >= 512 || i.src.includes('/asb/')
     );
     const results = [];
     for (let i = 0; i < Math.min(imgs.length, ${limit}); i++) {
@@ -1104,8 +1561,15 @@ const TOOLS = [
   },
   {
     name: "flow_status",
-    description: "현재 Google Flow 페이지의 URL, 제목, 로그인 상태, 생성 진행 여부, 정책 필터 차단 감지 여부(policyBlocked/recoveryHint) 및 DOM 요약 정보를 확인합니다.",
-    inputSchema: { type: "object", properties: {} }
+    description: "현재 Google Flow 페이지의 URL, 제목, 로그인 상태, 생성 진행 여부, 정책 필터 차단 감지 여부(policyBlocked/recoveryHint) 및 DOM 요약 정보를 확인합니다. wait=true 시 생성이 끝날 때까지 대기합니다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        wait: { type: "boolean", description: "true면 생성이 완료되거나 정책 차단이 감지될 때까지 대기 후 반환 (기본값: false)" },
+        timeoutMs: { type: "number", description: "wait=true일 때 최대 대기 시간(ms, 기본 60000, 최대 180000)" },
+        pollIntervalMs: { type: "number", description: "wait=true일 때 상태 폴링 간격(ms, 기본 2000)" }
+      }
+    }
   },
   {
     name: "flow_navigate",
@@ -1177,7 +1641,7 @@ const TOOLS = [
   },
   {
     name: "flow_generate_typography",
-    description: "유튜브 썸네일 및 리듬게임 커스텀 차트용 멀티모달 테마 추론 기반 알잘딱 타이포그래피(2단 와이드 하단/상단 배치, 애니 원작 로고풍 글자→테마 아이콘 치환 또는 네온 글로우+네거티브 스페이스 심볼 음각, 한국어·일본어(히라가나/가타카나/한자/탁점/반탁점/장음) 글자 왜곡 방지 및 과대화 방지 적절 크기 제어, 참조 이미지 칩 자동 첨부)를 주입하여 생성합니다.",
+    description: "[이미지/썸네일/자켓 전용] 유튜브 썸네일 및 리듬게임 커스텀 차트·자켓용 멀티모달 테마 추론 기반 알잘딱 타이포그래피(2단 와이드 하단/상단 배치, 애니 원작 로고풍 글자→테마 아이콘 치환 또는 네온 글로우+네거티브 스페이스 심볼 음각, 한국어·일본어 글자 왜곡 방지, 참조 이미지 칩 자동 첨부)를 이미지 모드(mode: 'image')에서 생성합니다. ※ 영상 생성에는 절대 사용하지 말고 flow_generate_video를 사용하세요.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1235,13 +1699,14 @@ const TOOLS = [
       type: "object",
       properties: {
         destinationFolder: { type: "string", description: "복사할 대상 폴더 경로 (예: H:\\source\\repos\\image\\composites)" },
+        count: { type: "number", description: "destinationFolder로 복사할 최신 파일 개수 (기본값: 1, 최대 50)" },
         removeWatermarks: { type: "boolean", description: "조회 전 폴더 내 이미지들의 워터마크 인페인팅 복원을 자동 실행할지 여부 (기본값: false)" }
       }
     }
   },
   {
     name: "flow_remove_watermarks",
-    description: "이미지 또는 폴더 내 이미지들의 Google 워터마크(우하단 별/AI 캡슐)를 인페인팅 복원 스크립트로 감쪽같이 지우고, 워터마크가 있는 원본 사진을 삭제하여 깨끗한 복원 이미지로 유지합니다. 에이전트가 복원 후 저장할 파일명을 직접 지정할 수 있습니다.",
+    description: "[이미지/썸네일/자켓 전용] 이미지 또는 폴더 내 이미지들의 Google 워터마크(우하단 별/AI 캡슐)를 인페인팅 복원 스크립트로 감쪽같이 지우고, 워터마크가 있는 원본 사진을 삭제하여 깨끗한 복원 이미지로 유지합니다.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1254,7 +1719,7 @@ const TOOLS = [
   },
   {
     name: "flow_download_images",
-    description: "Google Flow 현재 작업 화면의 생성 이미지들을 일괄 다운로드하고, 인페인팅 복원 스크립트를 즉시 실행하여 워터마크를 완벽히 제거한 뒤 워터마크 원본 사진을 자동 삭제합니다. 에이전트가 파일명이나 파일명 목록을 원하는 대로 직접 지정할 수 있습니다.",
+    description: "[이미지/썸네일/자켓 전용] Google Flow 현재 작업 화면의 생성 이미지(.png)들을 일괄 다운로드하고 워터마크를 제거합니다. ※ 동영상(.mp4) 다운로드는 flow_download_videos를 사용하세요.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1268,6 +1733,62 @@ const TOOLS = [
         limit: { type: "number", description: "다운로드할 최대 이미지 장수 (기본값: 50)" },
         deleteOriginal: { type: "boolean", description: "워터마크 인페인팅 복원 후 워터마크가 있던 원본 사진을 삭제할지 여부 (기본값: true)" },
         useTimestamp: { type: "boolean", description: "타임스탬프 난수를 파일명에 붙일지 여부 (기본값: false, 기본은 깔끔한 연번)" }
+      }
+    }
+  },
+  {
+    name: "flow_configure_settings",
+    description: "[공통 모드/옵션 전환] Google Flow 하단 설정 팝오버를 열어 모드(image: 이미지/썸네일/자켓, video: 동영상 클립), 동영상 방식(frames/ingredients), 화면 비율(16:9/9:16), 해상도(360p/720p), 생성 개수(1~4), 모델을 전환·설정합니다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: ["image", "video"], description: "생성 모드 ('image' 또는 'video')" },
+        videoSource: { type: "string", enum: ["frames", "ingredients"], description: "동영상 첨부 방식 ('frames': 프레임, 'ingredients': 소재)" },
+        aspectRatio: { type: "string", enum: ["16:9", "9:16"], description: "화면 비율" },
+        resolution: { type: "string", enum: ["360p", "720p"], description: "동영상 해상도" },
+        count: { type: "number", description: "한 번에 생성할 개수 (1 ~ 4)" },
+        model: { type: "string", description: "모델명 부분 일치 (예: 'Omni 1.2 Flash')" }
+      }
+    }
+  },
+  {
+    name: "flow_generate_video",
+    description: "[영상/모션 클립 전용] 이미지-투-비디오·애니메이션 영상 클립 생성 전용 도구입니다. 로컬 이미지 업로드(선택) + 소재 칩 첨부 + 동영상 모드(mode: 'video', 기본 x4, 16:9, 720p, 소재 방식) + 자연스러운 원화 보존 모션 + 한국어 대사 확률(기본 80%) 프롬프트 조립 및 생성을 실행합니다. ※ 유튜브 썸네일·리듬게임 자켓·타이포그래피 정지 이미지 생성에는 사용하지 말고 flow_generate_typography를 사용하세요.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "영상 움직임·연출·배경 프롬프트 (영문 권장, 한국어 가능)" },
+        files: { type: "array", items: { type: "string" }, description: "업로드 후 바로 첨부할 로컬 이미지 파일 절대 경로 목록" },
+        referenceAssets: { type: "array", items: { type: "string" }, description: "이미 업로드된 소재 이름(부분 일치) 목록" },
+        count: { type: "number", description: "생성할 영상 개수 (1~4, 기본값: 4)" },
+        aspectRatio: { type: "string", enum: ["16:9", "9:16"], description: "화면 비율 (기본값: '16:9')" },
+        resolution: { type: "string", enum: ["360p", "720p"], description: "해상도 (기본값: '720p')" },
+        videoSource: { type: "string", enum: ["frames", "ingredients"], description: "동영상 첨부 방식 (기본값: 'ingredients' = 소재)" },
+        model: { type: "string", description: "모델명 (생략 시 현재 선택 모델 유지)" },
+        koreanDialogue: { type: "string", description: "직접 지정할 한국어 대사 (생략 시 확률 당첨 시 기본 풀에서 자동 선택)" },
+        koreanDialogueChance: { type: "number", description: "한국어 대사를 포함할 확률 (0.0 ~ 1.0, 기본값: 0.8 = 80%)" },
+        forceDialogue: { type: "boolean", description: "확률 대신 대사 포함 여부를 강제 지정할 때 사용" },
+        motionStyle: { type: "string", enum: ["natural", "dynamic"], description: "움직임 스타일 ('natural': 원화 보존·미세 자연 모션·안정 카메라(기본값), 'dynamic': 역동적 모션)" },
+        ambientAudio: { type: "string", description: "배경 효과음/음향 묘사" },
+        neutralNames: { type: "boolean", description: "업로드 시 중립 ASCII 파일명 사용 여부 (기본값: true)" },
+        stripMetadata: { type: "boolean", description: "PNG 메타데이터 제거 여부 (기본값: true)" },
+        sanitizePolicy: { type: "boolean", description: "정책 오탐 어휘 순화 여부 (기본값: true)" },
+        submit: { type: "boolean", description: "생성 시작 버튼 자동 클릭 여부 (기본값: true)" }
+      },
+      required: ["prompt"]
+    }
+  },
+  {
+    name: "flow_download_videos",
+    description: "[영상/모션 클립 전용] Google Flow 현재 작업 화면의 생성된 동영상(<video>)들을 Downloads/GoogleFlow_Downloads 폴더에 .mp4 파일로 다운로드합니다. ※ 정지 이미지(.png) 다운로드는 flow_download_images를 사용하세요.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filename: { type: "string", description: "단일 동영상 저장 파일명" },
+        filenames: { type: "array", items: { type: "string" }, description: "복수 동영상 저장 파일명 목록" },
+        prefix: { type: "string", description: "파일명 접두사 (기본값: Flow_Video)" },
+        limit: { type: "number", description: "다운로드할 최대 동영상 수 (기본값: 20)" },
+        useTimestamp: { type: "boolean", description: "타임스탬프 포함 여부 (기본값: false)" }
       }
     }
   }
@@ -1339,6 +1860,9 @@ async function handleRpc(req) {
         case "flow_get_downloads": res = await handleFlowGetDownloads(args); break;
         case "flow_remove_watermarks": res = await handleFlowRemoveWatermarks(args); break;
         case "flow_download_images": res = await handleFlowDownloadImages(args); break;
+        case "flow_configure_settings": res = await handleFlowConfigureSettings(args); break;
+        case "flow_generate_video": res = await handleFlowGenerateVideo(args); break;
+        case "flow_download_videos": res = await handleFlowDownloadVideos(args); break;
         default:
           throw new Error(`알 수 없는 도구: ${name}`);
       }
