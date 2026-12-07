@@ -1,3 +1,5 @@
+using System;
+using System.Diagnostics;
 using Avalonia.Controls;
 
 namespace google_flow_custom
@@ -14,16 +16,30 @@ namespace google_flow_custom
 
         private async void WebView_OnNavigationCompleted(object? sender, WebViewNavigationCompletedEventArgs e)
         {
-            if (e.IsSuccess)
-                await GoogleFlowWebView.ApplyCustomScriptAsync(WebView);
+            try
+            {
+                if (e.IsSuccess)
+                    await GoogleFlowWebView.ApplyCustomScriptAsync(WebView);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[google flow custom] WebView_OnNavigationCompleted error: {ex.Message}");
+            }
         }
 
         // 문서 생성 시점 스크립트 등록은 비동기라, 등록이 끝난 뒤에 첫 탐색을 시작해야 첫 페이지에도 적용된다.
         // (XAML에 Source를 정적으로 두지 않는 이유 — youtube studio custom 깜빡임 버그 기록 참고)
         private async void WebView_OnAdapterCreated(object? sender, WebViewAdapterEventArgs e)
         {
-            await GoogleFlowWebView.ConfigureCoreAsync(WebView);
-            WebView.Source = GoogleFlowWebView.FlowUri;
+            try
+            {
+                await GoogleFlowWebView.ConfigureCoreAsync(WebView);
+                WebView.Source = GoogleFlowWebView.FlowUri;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[google flow custom] WebView_OnAdapterCreated error: {ex.Message}");
+            }
         }
     }
 }
