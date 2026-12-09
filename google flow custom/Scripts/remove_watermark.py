@@ -52,10 +52,10 @@ def _lightness(img):
     return cv2.cvtColor(img, cv2.COLOR_BGR2LAB)[:, :, 0].astype(np.float32)
 
 
-def _highpass(img, L=None):
+def _highpass(img, L=None, sigma=9.0):
     if L is None:
         L = _lightness(img)
-    return L - cv2.GaussianBlur(L, (0, 0), 9)
+    return L - cv2.GaussianBlur(L, (0, 0), max(2.0, float(sigma)))
 
 
 @lru_cache(maxsize=8)
@@ -114,16 +114,17 @@ def detect_watermarks(img):
     h, w = img.shape[:2]
     s = w / BASE_W
     L = _lightness(img)  # LAB 변환은 한 번만
-    hp = _highpass(img, L)
+    hp = _highpass(img, L, sigma=9.0 * s)
     search = max(2, int(round(SEARCH * s)))
+    interp = cv2.INTER_LINEAR if s > 1.0 else cv2.INTER_AREA
     found = []
 
-    star = cv2.resize(_star_template(STAR_R), None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    star = cv2.resize(_star_template(STAR_R), None, fx=s, fy=s, interpolation=interp)
     # 두 별 위치는 따로 판정한다(한 이미지에 둘 다 찍힌 사례 있음: p5_03)
     for kind, (dx, dy) in STAR_SPOTS.items():
         cx, cy = w - dx * s, h - dy * s
         sc, (ox, oy), sd = _score_at(hp, star, cx, cy, search)
-        exact = abs(ox) <= 2 and abs(oy) <= 2
+        exact = abs(ox) <= max(2, int(round(2 * s))) and abs(oy) <= max(2, int(round(2 * s)))
         if sd >= FLAT_STD and (sc >= STAR_STRONG or (sc >= STAR_WEAK and exact)):
             found.append({"kind": kind, "cx": cx + ox, "cy": cy + oy, "r": STAR_R * s, "score": round(sc, 3)})
             continue
@@ -132,7 +133,7 @@ def detect_watermarks(img):
             found.append({"kind": kind, "cx": cx, "cy": cy, "r": STAR_R * s, "score": "ring", "outline": True, **info})
 
     cap = _capsule_template()
-    cap = cv2.resize(cap, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    cap = cv2.resize(cap, None, fx=s, fy=s, interpolation=interp)
     cx, cy = w - CAPSULE_SPOT[0] * s, h - CAPSULE_SPOT[1] * s
     sc, (ox, oy), sd = _score_at(hp, cap, cx, cy, search)
     if sd >= FLAT_STD and sc >= CAPSULE_MIN:
@@ -143,10 +144,11 @@ def detect_watermarks(img):
 
 def _mask_for(img, found):
     h, w = img.shape[:2]
+    s = w / BASE_W
     mask = np.zeros((h, w), dtype=np.uint8)
     for f in found:
         if f["kind"].startswith("star"):
-            r = f["r"] + (4 * f["r"] / STAR_R if f.get("outline") else 2)  # 테두리형은 고리(33~35)까지 덮도록
+            r = f["r"] + (4 * f["r"] / STAR_R if f.get("outline") else max(2.0, 2.0 * s))  # 테두리형은 고리(33~35)까지 덮도록
             # 전체 화면이 아니라 별 주변 사각형만 계산(같은 결과, 1376x768 기준 수십 배 적은 연산)
             x0, x1 = max(0, int(f["cx"] - r) - 1), min(w, int(f["cx"] + r) + 2)
             y0, y1 = max(0, int(f["cy"] - r) - 1), min(h, int(f["cy"] + r) + 2)
@@ -160,7 +162,8 @@ def _mask_for(img, found):
             cv2.circle(mask, (cx - rx + ry, cy), ry, 255, -1)
             cv2.circle(mask, (cx + rx - ry, cy), ry, 255, -1)
     if mask.any():
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        k = max(3, int(round(5 * s)) | 1)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
         mask = cv2.dilate(mask, kernel, iterations=1)
     return mask
 
@@ -202,16 +205,25 @@ def remove_watermark_from_image(input_path, output_path=None, delete_original=Fa
     if raw_img is None:
         raise ValueError(f"이미지를 디코딩할 수 없습니다: {input_path}")
 
-    # RGBA 투명 채널이 있는 경우 BGR과 Alpha 분리 처리
+    # RGBA 투명 채널이 있는 경우 BGR과 Alpha 분리 처리 (Nano Banana 3 트루 투명 PNG 대응)
     has_alpha = raw_img.ndim == 3 and raw_img.shape[2] == 4
+    has_transparency = False
     if has_alpha:
         img = raw_img[:, :, :3]
         alpha = raw_img[:, :, 3]
+        has_transparency = bool(np.any(alpha < 250))
+        # 투명 배경 PNG에서 투명 영역의 숨겨진 RGB 노이즈로 오감지되지 않도록 어두운 배경에 알파 합성해 감지
+        if has_transparency:
+            a_f = (alpha.astype(np.float32) / 255.0)[:, :, None]
+            detect_img = np.clip(img.astype(np.float32) * a_f, 0, 255).astype(np.uint8)
+        else:
+            detect_img = img
     else:
         img = raw_img if raw_img.ndim == 3 else cv2.cvtColor(raw_img, cv2.COLOR_GRAY2BGR)
         alpha = None
+        detect_img = img
 
-    mask, detected_type = detect_and_create_watermark_mask(img)
+    mask, detected_type = detect_and_create_watermark_mask(detect_img)
 
     # 저장 경로 결정
     if output_path is None:
@@ -226,14 +238,31 @@ def remove_watermark_from_image(input_path, output_path=None, delete_original=Fa
         # 워터마크가 없고 제자리 교체면 파일을 다시 쓰지 않는다.
         # (예전에는 다시 인코딩해 덮어써서 JPG는 매번 화질이 깎이고 수정 시각도 바뀌었다)
         return {"status": "success", "input": input_path, "output": output_path,
-                "detected_type": detected_type, "original_deleted": False, "rewritten": False}
+                "detected_type": detected_type, "has_transparency": has_transparency,
+                "original_deleted": False, "rewritten": False}
 
     # 워터마크가 없으면 픽셀을 건드리지 않는다(원본 그대로 저장/유지)
     if detected_type == "none":
         restored = raw_img
     else:
-        inpainted_bgr = cv2.inpaint(img, mask, 3, cv2.INPAINT_TELEA)
-        restored = cv2.merge([inpainted_bgr, alpha]) if has_alpha else inpainted_bgr
+        s = img.shape[1] / BASE_W
+        inpaint_r = max(3, int(round(3 * s)))
+        inpainted_bgr = cv2.inpaint(img, mask, inpaint_r, cv2.INPAINT_TELEA)
+        if has_alpha:
+            if has_transparency:
+                # 투명 배경 위 워터마크는 알파 채널도 함께 복원해 불투명 얼룩이 남지 않게 한다
+                ring_k = max(5, int(round(9 * s)) | 1)
+                ring_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ring_k, ring_k))
+                ring = cv2.dilate(mask, ring_kernel, iterations=1) & (~mask)
+                inpainted_alpha = cv2.inpaint(alpha, mask, inpaint_r, cv2.INPAINT_TELEA)
+                if ring.any() and float(np.median(alpha[ring > 0])) <= 5.0:
+                    inpainted_alpha[mask > 0] = 0
+                    inpainted_bgr[mask > 0] = 0
+                restored = cv2.merge([inpainted_bgr, inpainted_alpha])
+            else:
+                restored = cv2.merge([inpainted_bgr, alpha])
+        else:
+            restored = inpainted_bgr
 
     # 임시 파일로 저장 후 원본 교체 또는 저장
     ext = os.path.splitext(output_path)[1]
