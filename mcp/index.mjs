@@ -556,6 +556,11 @@ async function handleFlowGenerateTypography(args) {
     designMode = "auto",
     letterIcons,
     referenceAssets,
+    transparent = false,
+    model,
+    resolution,
+    aspectRatio,
+    count = 4,
     sanitizePolicy = true,
     submit = true
   } = args;
@@ -674,15 +679,25 @@ async function handleFlowGenerateTypography(args) {
   }
 
   const refList = Array.isArray(referenceAssets) ? referenceAssets.filter(Boolean) : [];
-  const promptParts = [
-    refList.length > 1
-      ? `Edit the FIRST attached image only. The other attached image(s) are STYLE REFERENCES for the title lettering — copy their logo lettering style closely, but do not paste their background or contents into the scene.`
-      : "",
-    `Keep this exact image, character face, pose, outfit, and background composition completely 100% intact and unchanged across BOTH the left and right halves of the frame.`,
-    `STRICT BACKGROUND PRESERVATION: Do not alter, redraw, smooth, blur, darken, or erase ANY background detail on either the left or right side — preserve subtle dark wall textures, architectural panel seams, rivets, decorative marks (such as "Z" or icons), sparkles/stars, floor lines, lighting, and color contrast exactly as in the original image outside the typography overlay.`,
-    `Overlay an ultra high-quality, professional ${isAnimeMode ? "anime-style" : "rhythm game /"} YouTube thumbnail typography title positioned at the ${placementInstruction}.`,
-    `PROPORTION & SIZE SCALE CONTROL: Render the typography title at a ${scaleInstruction}. ${clearanceInstruction} Absolutely never balloon into an oversized giant headline or touch any character's face.`
-  ];
+  const isTransparent = transparent === true;
+  const promptParts = isTransparent
+    ? [
+        refList.length > 0
+          ? `Use the attached image(s) strictly as visual theme, color palette, and logo lettering style references ONLY — do NOT include their background, scenery, or characters in the output.`
+          : "",
+        `TRUE TRANSPARENCY RULE: Render ONLY the isolated title typography logo centered on a 100% true transparent background (real alpha-channel PNG transparency). Absolutely NO checkerboard pattern, NO solid white or black backdrop box, NO background scenery, and NO opaque rectangle behind the text. Keep all outer contours, outlines, and subtle glow edges cleanly anti-aliased against true alpha transparency.`,
+        `Create an ultra high-quality, professional ${isAnimeMode ? "anime-style" : "rhythm game /"} YouTube thumbnail title logo graphic with generous clean transparent padding around all edges.`,
+        `PROPORTION & SIZE SCALE CONTROL: Keep the typography cleanly framed and centered with balanced margins so no stroke, outline, or glow is clipped by the image borders.`
+      ]
+    : [
+        refList.length > 1
+          ? `Edit the FIRST attached image only. The other attached image(s) are STYLE REFERENCES for the title lettering — copy their logo lettering style closely, but do not paste their background or contents into the scene.`
+          : "",
+        `Keep this exact image, character face, pose, outfit, and background composition completely 100% intact and unchanged across BOTH the left and right halves of the frame.`,
+        `STRICT BACKGROUND PRESERVATION: Do not alter, redraw, smooth, blur, darken, or erase ANY background detail on either the left or right side — preserve subtle dark wall textures, architectural panel seams, rivets, decorative marks (such as "Z" or icons), sparkles/stars, floor lines, lighting, and color contrast exactly as in the original image outside the typography overlay.`,
+        `Overlay an ultra high-quality, professional ${isAnimeMode ? "anime-style" : "rhythm game /"} YouTube thumbnail typography title positioned at the ${placementInstruction}.`,
+        `PROPORTION & SIZE SCALE CONTROL: Render the typography title at a ${scaleInstruction}. ${clearanceInstruction} Absolutely never balloon into an oversized giant headline or touch any character's face.`
+      ];
 
   // 한글/일본어 아이콘 치환은 명시 지정한 경우에만. 기본은 글자 획·탁점·카운터 뭉개짐 방지를 위해 금지.
   const hangulIcons = explicitIcons.filter(x => isHangulJamo(x.letter));
@@ -798,9 +813,24 @@ async function handleFlowGenerateTypography(args) {
   );
 
   const prompt = promptParts.filter(Boolean).join(" ");
-  // 직전 작업이 동영상 모드였더라도 타이포그래피/썸네일 생성은 항상 이미지 모드를 보장한다.
+  // 직전 작업이 동영상 모드였더라도 타이포그래피/썸네일 생성은 항상 이미지 모드 + 기본 4개(x4)를 보장한다.
+  // transparent: true면 트루 투명 배경을 지원하는 Nano Banana 3를 기본 선택한다.
+  const effectiveModel = model || (isTransparent ? "Nano Banana 3" : undefined);
+  const effectiveCount = Math.max(1, Math.min(4, Math.round(Number(count ?? 4))));
+  let settingsInfo = null;
   if (submit && typeof handleFlowConfigureSettings === "function") {
-    await handleFlowConfigureSettings({ mode: "image" });
+    const cfgRes = await handleFlowConfigureSettings({
+      mode: "image",
+      model: effectiveModel,
+      resolution,
+      aspectRatio,
+      count: effectiveCount
+    });
+    try {
+      settingsInfo = JSON.parse(cfgRes.content[0].text);
+    } catch {
+      settingsInfo = null;
+    }
   }
   // 참조 이미지 칩 첨부 (2026-12-02 실측: 업로드만으로는 프롬프트에 안 붙어서 "소재 추가" 메뉴로 직접 붙여야 했음)
   const attachRes = refList.length ? await attachReferenceAssets(refList) : null;
@@ -810,7 +840,7 @@ async function handleFlowGenerateTypography(args) {
       type: "text",
       text: JSON.stringify({
         status: "success",
-        message: (isAnimeMode ? "[애니 로고 모드: 글자→테마 아이콘 치환] " : "") + (isKoreanMode
+        message: (isTransparent ? "[트루 투명 배경 PNG 모드] " : "") + (isAnimeMode ? "[애니 로고 모드: 글자→테마 아이콘 치환] " : "") + (isKoreanMode
           ? "한국어 한글 글자 왜곡 방지 및 철자 100% 일치 강화 타이포그래피 프롬프트가 주입되었습니다."
           : isJapaneseMode
             ? "일본어(히라가나·가타카나·한자·탁점/반탁점) 정밀 보호 타이포그래피 프롬프트가 주입되었습니다."
@@ -819,6 +849,12 @@ async function handleFlowGenerateTypography(args) {
         isKoreanMode,
         isJapaneseMode,
         designMode: isAnimeMode ? "anime" : "neon",
+        transparent: isTransparent,
+        model: effectiveModel || null,
+        resolution: resolution || null,
+        aspectRatio: aspectRatio || null,
+        count: effectiveCount,
+        settings: settingsInfo,
         title,
         subtitle: cleanSubtitle,
         themeColor: effectiveColor,
@@ -953,7 +989,8 @@ function buildVideoPrompt({
 }
 
 /**
- * Flow 하단 설정 트리거 팝오버를 열어 모드(이미지/동영상), 동영상 소스(프레임/소재), 비율, 해상도, 개수(x1~x4), 모델을 설정한다.
+ * Flow 하단 설정 트리거 팝오버를 열어 모드(이미지/동영상), 모델(Nano Banana 3 등), 동영상 소스(프레임/소재), 비율, 해상도(1K/2K/360p/720p), 개수(x1~x4)를 설정한다.
+ * 주의: 모델 선택(예: Nano Banana 3) 이후에 1K/2K 해상도 라디오 버튼이 동적으로 나타나므로 mode → model → 나머지 라디오 순으로 적용한다.
  */
 async function handleFlowConfigureSettings(args = {}) {
   const {
@@ -967,22 +1004,25 @@ async function handleFlowConfigureSettings(args = {}) {
 
   const ws = await getActiveWs();
 
-  const desiredRadios = [];
-  if (mode === "image") desiredRadios.push("이미지");
-  else if (mode === "video") desiredRadios.push("동영상");
+  const modeRadios = [];
+  if (mode === "image") modeRadios.push("이미지");
+  else if (mode === "video") modeRadios.push("동영상");
 
-  if (videoSource === "frames") desiredRadios.push("프레임");
-  else if (videoSource === "ingredients") desiredRadios.push("소재");
+  const postModelRadios = [];
+  if (videoSource === "frames") postModelRadios.push("프레임");
+  else if (videoSource === "ingredients") postModelRadios.push("소재");
 
-  if (aspectRatio === "16:9") desiredRadios.push("16:9");
-  else if (aspectRatio === "9:16") desiredRadios.push("9:16");
+  const normRatio = aspectRatio ? String(aspectRatio).trim() : null;
 
-  if (resolution === "360p") desiredRadios.push("360p");
-  else if (resolution === "720p") desiredRadios.push("720p");
+  const normRes = resolution ? String(resolution).trim().toUpperCase() : "";
+  if (normRes === "1K") postModelRadios.push("1K");
+  else if (normRes === "2K") postModelRadios.push("2K");
+  else if (normRes === "360P") postModelRadios.push("360p");
+  else if (normRes === "720P") postModelRadios.push("720p");
 
   if (count !== undefined && count !== null) {
     const n = Math.max(1, Math.min(4, Math.round(Number(count))));
-    desiredRadios.push(`x${n}`);
+    postModelRadios.push(`x${n}`);
   }
 
   const script = `(async () => {
@@ -999,47 +1039,120 @@ async function handleFlowConfigureSettings(args = {}) {
 
     const applied = [];
     const skipped = [];
-    const desired = ${JSON.stringify(desiredRadios)};
 
-    for (const label of desired) {
-      const radios = Array.from(document.querySelectorAll('.cdk-overlay-pane button[role="radio"]'));
-      const btn = radios.find(b => {
-        const txt = (b.innerText || '').trim().replace(/\\s+/g, ' ');
-        return txt === label || txt.endsWith(' ' + label) || txt.includes(label);
-      });
-      if (!btn) {
-        skipped.push({ label, reason: '버튼 없음' });
-        continue;
+    const clickRadios = async (labels) => {
+      for (const label of labels) {
+        const radios = Array.from(document.querySelectorAll('.cdk-overlay-pane button[role="radio"]'));
+        const norm = (b) => (b.innerText || '').trim().replace(/\\s+/g, ' ');
+        const btn =
+          radios.find(b => norm(b) === label) ||
+          radios.find(b => norm(b).endsWith(' ' + label)) ||
+          radios.find(b => norm(b).includes(label));
+        if (!btn) {
+          skipped.push({ label, reason: '버튼 없음' });
+          continue;
+        }
+        if (btn.getAttribute('aria-checked') === 'true') {
+          applied.push({ label, changed: false });
+        } else {
+          btn.click();
+          await sleep(220);
+          applied.push({ label, changed: true });
+        }
       }
-      if (btn.getAttribute('aria-checked') === 'true') {
-        applied.push({ label, changed: false });
-      } else {
-        btn.click();
-        await sleep(180);
-        applied.push({ label, changed: true });
-      }
-    }
+    };
 
+    // 1) 모드(이미지/동영상) 먼저 적용
+    await clickRadios(${JSON.stringify(modeRadios)});
+
+    // 2) 모델 선택 (Nano Banana 3 선택 시 1K/2K 라디오 버튼이 동적으로 렌더링됨)
     const wantModel = ${JSON.stringify(model ? String(model) : null)};
     let modelResult = null;
     if (wantModel) {
       const modelTrigger = document.querySelector('.cdk-overlay-pane button[aria-label="모델 제품군 선택"]');
       if (modelTrigger) {
-        modelTrigger.click();
-        await sleep(250);
-        const menuItems = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane button'));
-        const target = menuItems.find(el => el !== modelTrigger && (el.innerText || '').toLowerCase().includes(wantModel.toLowerCase()));
-        if (target) {
-          target.click();
-          await sleep(200);
-          modelResult = { selected: (target.innerText || '').trim().replace(/\\s+/g, ' ') };
+        const currentModelText = (modelTrigger.innerText || '').trim().replace(/\\s+/g, ' ');
+        if (currentModelText.toLowerCase().includes(wantModel.toLowerCase())) {
+          modelResult = { selected: currentModelText, changed: false };
         } else {
-          modelResult = { error: '일치하는 모델을 찾지 못함: ' + wantModel };
+          modelTrigger.click();
+          await sleep(300);
+          const menuItems = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane [role="menuitemradio"]'));
+          const target = menuItems.find(el => el !== modelTrigger && (el.innerText || '').toLowerCase().includes(wantModel.toLowerCase()));
+          if (target) {
+            target.click();
+            await sleep(350);
+            modelResult = { selected: (target.innerText || '').trim().replace(/\\s+/g, ' '), changed: true };
+          } else {
+            modelResult = {
+              error: '일치하는 모델을 찾지 못함: ' + wantModel,
+              available: menuItems.map(el => (el.innerText || '').trim().replace(/\\s+/g, ' ')).filter(Boolean)
+            };
+          }
         }
       } else {
         modelResult = { error: '모델 선택 버튼을 찾지 못함' };
       }
     }
+
+    // 3) 화면 비율 선택 (동영상 모드는 radio 버튼, 이미지 모드는 "가로세로 비율" 드롭다운 메뉴)
+    const wantRatio = ${JSON.stringify(normRatio)};
+    let aspectRatioResult = null;
+    if (wantRatio) {
+      const norm = (el) => (el.innerText || '').trim().replace(/\\s+/g, ' ');
+      const radios = Array.from(document.querySelectorAll('.cdk-overlay-pane button[role="radio"]'));
+      const ratioRadio =
+        radios.find(b => norm(b) === wantRatio) ||
+        radios.find(b => norm(b).endsWith(' ' + wantRatio)) ||
+        radios.find(b => norm(b).includes(wantRatio));
+      if (ratioRadio) {
+        if (ratioRadio.getAttribute('aria-checked') === 'true') {
+          applied.push({ label: wantRatio, changed: false });
+          aspectRatioResult = { selected: wantRatio, via: 'radio', changed: false };
+        } else {
+          ratioRadio.click();
+          await sleep(220);
+          applied.push({ label: wantRatio, changed: true });
+          aspectRatioResult = { selected: wantRatio, via: 'radio', changed: true };
+        }
+      } else {
+        const ratioTrigger = document.querySelector('.cdk-overlay-pane button[aria-label^="가로세로 비율"]');
+        if (ratioTrigger) {
+          const curLabel = (ratioTrigger.getAttribute('aria-label') || '') + ' ' + norm(ratioTrigger);
+          if (curLabel.includes(wantRatio)) {
+            applied.push({ label: wantRatio, changed: false });
+            aspectRatioResult = { selected: norm(ratioTrigger), via: 'dropdown', changed: false };
+          } else {
+            ratioTrigger.click();
+            await sleep(300);
+            const menuItems = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitemradio"], .cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"]'));
+            const target =
+              menuItems.find(el => norm(el) === wantRatio) ||
+              menuItems.find(el => norm(el).startsWith(wantRatio + ' ')) ||
+              menuItems.find(el => norm(el).includes(wantRatio));
+            if (target) {
+              const selectedText = norm(target);
+              target.click();
+              await sleep(300);
+              applied.push({ label: wantRatio, changed: true });
+              aspectRatioResult = { selected: selectedText, via: 'dropdown', changed: true };
+            } else {
+              skipped.push({ label: wantRatio, reason: '비율 메뉴 항목 없음' });
+              aspectRatioResult = {
+                error: '일치하는 비율을 찾지 못함: ' + wantRatio,
+                available: menuItems.map(el => norm(el)).filter(Boolean)
+              };
+            }
+          }
+        } else {
+          skipped.push({ label: wantRatio, reason: '비율 버튼 없음' });
+          aspectRatioResult = { error: '가로세로 비율 버튼을 찾지 못함' };
+        }
+      }
+    }
+
+    // 4) 모델 종속 옵션 포함 나머지 라디오(1K/2K, 360p/720p, 프레임/소재, x1~x4) 적용
+    await clickRadios(${JSON.stringify(postModelRadios)});
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await sleep(150);
@@ -1049,6 +1162,7 @@ async function handleFlowConfigureSettings(args = {}) {
       applied,
       skipped,
       modelResult,
+      aspectRatioResult,
       currentSummary: (trigger.innerText || '').trim().replace(/\\s+/g, ' ')
     };
   })()`;
@@ -1063,6 +1177,144 @@ async function handleFlowConfigureSettings(args = {}) {
     content: [{
       type: "text",
       text: JSON.stringify(res?.result?.value ?? { success: false, error: "설정 evaluate 실패" }, null, 2)
+    }]
+  };
+}
+
+/**
+ * 작업 유형별 기본 이미지 생성 배치 계획을 계산한다.
+ * - composite (기본): 이미지 합성/유튜브 썸네일 -> 직사각형(16:9) x4 (총 4장)
+ * - rhythm_jacket: 리듬게임 자켓 -> 직사각형(16:9) x4 + 정사각형(1:1) x4 (총 8장)
+ */
+function resolveImageGenerationPlan({
+  taskType = "composite",
+  count = 4,
+  aspectRatio,
+  aspectRatios
+} = {}) {
+  const normalizedTaskType = taskType === "rhythm_jacket" ? "rhythm_jacket" : "composite";
+  const countPerBatch = Math.max(1, Math.min(4, Math.round(Number(count ?? 4))));
+  let ratios;
+  if (Array.isArray(aspectRatios) && aspectRatios.length > 0) {
+    ratios = aspectRatios.map(r => String(r).trim()).filter(Boolean);
+  } else if (normalizedTaskType === "rhythm_jacket") {
+    ratios = aspectRatio ? [String(aspectRatio).trim()] : ["16:9", "1:1"];
+  } else {
+    ratios = [aspectRatio ? String(aspectRatio).trim() : "16:9"];
+  }
+  const batches = ratios.map(r => ({ aspectRatio: r, count: countPerBatch }));
+  return {
+    taskType: normalizedTaskType,
+    countPerBatch,
+    batches,
+    totalCount: batches.reduce((acc, b) => acc + b.count, 0)
+  };
+}
+
+/**
+ * [이미지 합성 / 리듬게임 자켓 전용]
+ * 로컬 이미지 업로드(선택) + 소재 칩 첨부 + 작업 유형별 기본 비율·개수 적용 후 생성 제출.
+ * - composite: 기본 16:9 x4 (4장)
+ * - rhythm_jacket: 기본 16:9 x4 + 1:1 x4 (직사각형 4장 + 정사각형 4장, 총 8장)
+ */
+async function handleFlowGenerateImage(args = {}) {
+  const {
+    prompt,
+    taskType = "composite",
+    files,
+    referenceAssets,
+    count = 4,
+    aspectRatio,
+    aspectRatios,
+    model,
+    resolution,
+    neutralNames = true,
+    stripMetadata = true,
+    sanitizePolicy = true,
+    submit = true
+  } = args;
+
+  const rawPrompt = String(prompt ?? "").trim();
+  if (!rawPrompt) throw new Error("prompt 매개변수가 필요합니다.");
+
+  let finalPrompt = rawPrompt;
+  let sanitizedTerms = [];
+  if (sanitizePolicy && typeof sanitizePolicyTerms === "function") {
+    const res = sanitizePolicyTerms(rawPrompt);
+    finalPrompt = res.text;
+    sanitizedTerms = res.replacements;
+  }
+
+  const plan = resolveImageGenerationPlan({ taskType, count, aspectRatio, aspectRatios });
+
+  let uploadedAssets = [];
+  let assetsToAttach = Array.isArray(referenceAssets) ? [...referenceAssets] : [];
+
+  if (Array.isArray(files) && files.length > 0) {
+    const uploadRes = await handleFlowUploadMedia({ files, neutralNames, stripMetadata });
+    const parsed = JSON.parse(uploadRes.content[0].text);
+    uploadedAssets = parsed.uploadedAssets || [];
+    if (assetsToAttach.length === 0) {
+      assetsToAttach = uploadedAssets.map(a => a.uploadedName);
+    }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+
+  const batchResults = [];
+  for (let idx = 0; idx < plan.batches.length; idx++) {
+    const batch = plan.batches[idx];
+    const settingsRes = await handleFlowConfigureSettings({
+      mode: "image",
+      model,
+      resolution,
+      aspectRatio: batch.aspectRatio,
+      count: batch.count
+    });
+    let settingsInfo = null;
+    try { settingsInfo = JSON.parse(settingsRes.content[0].text); } catch { settingsInfo = null; }
+
+    let attachedAssets = [];
+    if (assetsToAttach.length > 0) {
+      attachedAssets = await attachReferenceAssets(assetsToAttach);
+    }
+
+    const typeRes = await handleFlowType({
+      selector: ".ProseMirror",
+      text: finalPrompt,
+      submit,
+      sanitizePolicy: false
+    });
+
+    batchResults.push({
+      aspectRatio: batch.aspectRatio,
+      count: batch.count,
+      settings: settingsInfo,
+      attachedAssets,
+      flowTypeResult: typeRes
+    });
+
+    if (submit && idx < plan.batches.length - 1) {
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+
+  const ratioSummary = plan.batches.map(b => `${b.aspectRatio} x${b.count}`).join(" + ");
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        status: "success",
+        message: submit
+          ? `[${plan.taskType === "rhythm_jacket" ? "리듬게임 자켓" : "이미지 합성"}] ${ratioSummary} (총 ${plan.totalCount}장) 생성을 시작했습니다.`
+          : `[${plan.taskType === "rhythm_jacket" ? "리듬게임 자켓" : "이미지 합성"}] 설정 및 프롬프트 입력을 완료했습니다 (${ratioSummary}).`,
+        taskType: plan.taskType,
+        countPerBatch: plan.countPerBatch,
+        totalCount: plan.totalCount,
+        batches: batchResults,
+        uploadedAssets,
+        sanitizedTerms,
+        finalPrompt
+      }, null, 2)
     }]
   };
 }
@@ -1641,7 +1893,7 @@ const TOOLS = [
   },
   {
     name: "flow_generate_typography",
-    description: "[이미지/썸네일/자켓 전용] 유튜브 썸네일 및 리듬게임 커스텀 차트·자켓용 멀티모달 테마 추론 기반 알잘딱 타이포그래피(2단 와이드 하단/상단 배치, 애니 원작 로고풍 글자→테마 아이콘 치환 또는 네온 글로우+네거티브 스페이스 심볼 음각, 한국어·일본어 글자 왜곡 방지, 참조 이미지 칩 자동 첨부)를 이미지 모드(mode: 'image')에서 생성합니다. ※ 영상 생성에는 절대 사용하지 말고 flow_generate_video를 사용하세요.",
+    description: "[이미지/썸네일/자켓 전용] 유튜브 썸네일 및 리듬게임 커스텀 차트·자켓용 멀티모달 테마 추론 기반 알잘딱 타이포그래피(2단 와이드 하단/상단 배치, 애니 원작 로고풍 글자→테마 아이콘 치환 또는 네온 글로우+네거티브 스페이스 심볼 음각, 한국어·일본어 글자 왜곡 방지, 참조 이미지 칩 자동 첨부)를 이미지 모드(mode: 'image', 기본 4개 x4)에서 생성합니다. ※ 영상 생성에는 절대 사용하지 말고 flow_generate_video를 사용하세요.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1676,10 +1928,38 @@ const TOOLS = [
           items: { type: "string" },
           description: "이미 flow_upload_media로 올린 소재 이름(부분 일치) 목록. 순서대로 프롬프트 칩으로 붙인다. 첫 번째 = 편집할 기준 이미지, 나머지 = 글자 스타일 레퍼런스(예: 원작 로고/배너). 생략하면 칩을 붙이지 않음"
         },
+        transparent: { type: "boolean", description: "Nano Banana 3 트루 투명 배경(alpha channel PNG)으로 단독 타이포그래피 로고만 추출/생성할지 여부 (기본값: false). true이면 model 미지정 시 자동으로 'Nano Banana 3'를 선택" },
+        model: { type: "string", description: "사용할 이미지 모델명 부분 일치 (예: 'Nano Banana 3', 'Nano Banana 2.1'). 생략 시 현재 선택 모델 유지 (단 transparent: true면 기본 'Nano Banana 3')" },
+        resolution: { type: "string", enum: ["1K", "2K"], description: "Nano Banana 3 이미지 해상도 ('1K' 또는 '2K', 생략 시 현재 설정 유지)" },
+        aspectRatio: { type: "string", enum: ["16:9", "1:1", "9:16", "4:3", "3:4"], description: "화면 비율 (생략 시 현재 설정 유지)" },
+        count: { type: "number", description: "한 번에 생성할 타이포그래피 개수 (1~4, 기본값: 4)" },
         sanitizePolicy: { type: "boolean", description: "테마색·심볼·스타일 묘사(제목/부제 제외)에서 정책 필터 오탐 유발 어휘를 시각적 동의어로 순화할지 여부 (기본값: true)" },
         submit: { type: "boolean", description: "입력 후 생성 시작 버튼을 자동 클릭할지 여부 (기본값: true)" }
       },
       required: ["title"]
+    }
+  },
+  {
+    name: "flow_generate_image",
+    description: "[이미지 합성 / 리듬게임 자켓 전용] 로컬 이미지 업로드(선택) + 소재 칩 첨부 + 이미지 모드(mode: 'image') 설정 + 프롬프트 제출을 원스톱으로 실행합니다. 기본값: taskType='composite'(이미지 합성/썸네일)는 16:9 x4(4장), taskType='rhythm_jacket'(리듬게임 자켓)는 직사각형 16:9 x4 + 정사각형 1:1 x4(총 8장)을 연속 생성합니다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "이미지 합성 또는 리듬게임 자켓 생성 프롬프트" },
+        taskType: { type: "string", enum: ["composite", "rhythm_jacket"], description: "작업 유형 ('composite': 이미지 합성/썸네일 기본 16:9 x4, 'rhythm_jacket': 리듬게임 자켓 기본 직사각형 16:9 x4 + 정사각형 1:1 x4). 기본값: 'composite'" },
+        files: { type: "array", items: { type: "string" }, description: "업로드 후 바로 첨부할 로컬 이미지 파일 절대 경로 목록" },
+        referenceAssets: { type: "array", items: { type: "string" }, description: "이미 업로드된 소재 이름(부분 일치) 목록" },
+        count: { type: "number", description: "비율당 생성할 이미지 개수 (1~4, 기본값: 4)" },
+        aspectRatio: { type: "string", enum: ["16:9", "1:1", "9:16", "4:3", "3:4"], description: "단일 비율 지정 (composite 기본값: '16:9')" },
+        aspectRatios: { type: "array", items: { type: "string", enum: ["16:9", "1:1", "9:16", "4:3", "3:4"] }, description: "복수 비율 연속 생성 목록 (rhythm_jacket 기본값: ['16:9', '1:1'])" },
+        model: { type: "string", description: "사용할 이미지 모델명 부분 일치 (예: 'Nano Banana 3', 'Nano Banana 2.1')" },
+        resolution: { type: "string", enum: ["1K", "2K"], description: "Nano Banana 3 이미지 해상도 ('1K' 또는 '2K')" },
+        neutralNames: { type: "boolean", description: "업로드 시 중립 ASCII 파일명 사용 여부 (기본값: true)" },
+        stripMetadata: { type: "boolean", description: "PNG 메타데이터 제거 여부 (기본값: true)" },
+        sanitizePolicy: { type: "boolean", description: "정책 오탐 어휘 순화 여부 (기본값: true)" },
+        submit: { type: "boolean", description: "생성 시작 버튼 자동 클릭 여부 (기본값: true)" }
+      },
+      required: ["prompt"]
     }
   },
   {
@@ -1738,16 +2018,16 @@ const TOOLS = [
   },
   {
     name: "flow_configure_settings",
-    description: "[공통 모드/옵션 전환] Google Flow 하단 설정 팝오버를 열어 모드(image: 이미지/썸네일/자켓, video: 동영상 클립), 동영상 방식(frames/ingredients), 화면 비율(16:9/9:16), 해상도(360p/720p), 생성 개수(1~4), 모델을 전환·설정합니다.",
+    description: "[공통 모드/옵션 전환] Google Flow 하단 설정 팝오버를 열어 모드(image: 이미지/썸네일/자켓, video: 동영상 클립), 모델(Nano Banana 3, Nano Banana 2.1 등), 동영상 방식(frames/ingredients), 화면 비율(16:9/1:1/9:16/4:3/3:4 — 이미지 드롭다운·동영상 라디오 모두 지원), 해상도(이미지: 1K/2K, 동영상: 360p/720p), 생성 개수(1~4)를 전환·설정합니다.",
     inputSchema: {
       type: "object",
       properties: {
         mode: { type: "string", enum: ["image", "video"], description: "생성 모드 ('image' 또는 'video')" },
         videoSource: { type: "string", enum: ["frames", "ingredients"], description: "동영상 첨부 방식 ('frames': 프레임, 'ingredients': 소재)" },
-        aspectRatio: { type: "string", enum: ["16:9", "9:16"], description: "화면 비율" },
-        resolution: { type: "string", enum: ["360p", "720p"], description: "동영상 해상도" },
+        aspectRatio: { type: "string", enum: ["16:9", "1:1", "9:16", "4:3", "3:4"], description: "화면 비율 ('16:9': 직사각형 와이드, '1:1': 정사각형 자켓/프로필 등)" },
+        resolution: { type: "string", enum: ["1K", "2K", "360p", "720p"], description: "해상도 (이미지 Nano Banana 3: '1K'/'2K', 동영상: '360p'/'720p')" },
         count: { type: "number", description: "한 번에 생성할 개수 (1 ~ 4)" },
-        model: { type: "string", description: "모델명 부분 일치 (예: 'Omni 1.2 Flash')" }
+        model: { type: "string", description: "모델명 부분 일치 (예: 'Nano Banana 3', 'Nano Banana 2.1', 'Nano Banana 2 Lite', 'Veo')" }
       }
     }
   },
@@ -1856,6 +2136,7 @@ async function handleRpc(req) {
         case "flow_type": res = await handleFlowType(args); break;
         case "flow_upload_media": res = await handleFlowUploadMedia(args); break;
         case "flow_generate_typography": res = await handleFlowGenerateTypography(args); break;
+        case "flow_generate_image": res = await handleFlowGenerateImage(args); break;
         case "flow_screenshot": res = await handleFlowScreenshot(args); break;
         case "flow_get_downloads": res = await handleFlowGetDownloads(args); break;
         case "flow_remove_watermarks": res = await handleFlowRemoveWatermarks(args); break;

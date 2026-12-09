@@ -98,3 +98,14 @@ dotnet publish "google flow custom/google flow custom.csproj" -c Release -r win-
 - **`flow_status` 개선:** 긴 프롬프트·4개 배치에서도 생성 진행률(`%`)이 `tail` 밖으로 밀리지 않도록 `bodyText` 전체에서 `%` 감지.
 - **이미지/타이포그래피 vs 영상 도구 분리:** `TOOLS` 스키마에 `[이미지/썸네일/자켓 전용]`(`flow_generate_typography`, `flow_download_images`, `flow_remove_watermarks`)과 `[영상/모션 클립 전용]`(`flow_generate_video`, `flow_download_videos`) 역할을 명시적으로 분리하고, `flow_generate_typography` 제출 시 `mode: "image"` 자동 복귀를 보장해 모드 혼용을 차단.
 - **검증:** `node mcp/scripts/check_video_generation.mjs` (10,000회 몬테카를로 시뮬레이션 80% 확률·정책 순화 검증).
+
+---
+
+## 2026-12-09 Nano Banana 3 · 2K · 트루 투명 배경 및 작업별 기본 생성 개수 확장 (`mcp/index.mjs`, `Scripts/remove_watermark.py`)
+- **`flow_configure_settings` 순서 보강 · 1K/2K 해상도 · 이미지 화면 비율 드롭다운 지원:** `mode` → `model` → `aspectRatio`(동영상 라디오 + 이미지 `button[aria-label^="가로세로 비율"]` 드롭다운 `16:9`/`1:1`/`9:16`/`4:3`/`3:4` 모두 지원) → 나머지 라디오(`1K`/`2K`/`360p`/`720p`, `frames`/`ingredients`, `x1`~`x4`) 순서로 적용. 실기 검증 완료 (`1:1 x4` ↔ `16:9 x4` 전환).
+- **`flow_generate_typography` 확장:** `count` 기본값 **`4` (`x4`)**, `aspectRatio`, `transparent: true` (트루 투명 배경 단독 로고 프롬프트 프리셋 + `model` 미지정 시 `Nano Banana 3` 자동 선택), `model`, `resolution` (`"1K"`/`"2K"`) 파라미터 추가.
+- **`flow_generate_image` 신규 도구 추가 (`resolveImageGenerationPlan`):**
+  - `taskType: "composite"` (기본값, 이미지 합성/썸네일): **`16:9` x4 (총 4장)** 기본.
+  - `taskType: "rhythm_jacket"` (리듬게임 자켓): **직사각형 `16:9` x4 + 정사각형 `1:1` x4 (총 8장)** 연속 제출 기본.
+  - 검증: `node mcp/scripts/check_image_defaults.mjs` 추가 및 기존 4종 테스트 전부 통과.
+- **`Scripts/remove_watermark.py` 2K 및 RGBA 투명 PNG 대응:** 하이패스 시그마(`9.0 * s`), 템플릿 보간(`s > 1`일 때 `INTER_LINEAR`), 마스크 팽창 커널, 인페인팅 반경을 해상도 배율 `s = w / 1376`에 비례하도록 보강. 실제 투명 픽셀이 있는 RGBA PNG는 알파 합성 기반으로 오감지를 막고, 워터마크 제거 시 알파 채널도 함께 인페인팅(주변이 투명하면 마스크 영역 알파 0 정리)해 불투명 얼룩을 남기지 않음. `detect_and_create_watermark_mask(img) -> (mask, detected_type)` 시그니처(`adb-mcp` 호환) 유지.
