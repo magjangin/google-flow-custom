@@ -207,6 +207,22 @@ async function handleFlowLaunch(args) {
   };
 }
 
+/**
+ * Google Flow 페이지 텍스트/스낵바에서 레이어 분리·추출·세그먼트 분석 진행 상태를 판별한다.
+ */
+function detectLayerTaskState(bodyText = "", snackbarText = "") {
+  const combined = `${snackbarText || ""}\n${bodyText || ""}`;
+  const isFindingSegments = /세그먼트 찾는 중|Finding segments|Detecting segments/i.test(combined);
+  const isExtracting = /추출 중|배경 삭제 중|적용 중|Extracting|Removing background|Applying changes/i.test(snackbarText || "")
+    || /추출 중…|배경 삭제 중…|Extracting…|Removing background…/i.test(bodyText || "");
+  const isExtractedDone = /추출됨|Extracted|이미지 보기|View image/i.test(snackbarText || "");
+  return {
+    isFindingSegments,
+    isExtracting,
+    isExtractedDone
+  };
+}
+
 async function handleFlowStatus(args) {
   const ws = await getActiveWs();
   const wait = args?.wait === true;
@@ -219,12 +235,22 @@ async function handleFlowStatus(args) {
         const bodyText = document.body ? document.body.innerText : '';
         const tail = bodyText.slice(-800);
         const stopBtn = document.querySelector('[aria-label*="중지"], [aria-label*="Stop"]');
+        const snackbarText = Array.from(document.querySelectorAll('.mat-mdc-snack-bar-container, [role="status"], [role="alert"]'))
+          .map(el => (el.innerText || '').trim())
+          .filter(Boolean)
+          .join(' | ');
+        const segmentCount = document.querySelectorAll('button.segment-box').length;
+        const isEditPage = /\\/edit\\//.test(location.pathname);
         return {
           url: location.href,
           title: document.title,
           isLoginNeeded: location.hostname === 'accounts.google.com',
           isFlow: location.hostname === 'flow.google.com',
-          isGenerating: /\b\d{1,2}%/.test(bodyText) || !!stopBtn,
+          isEditPage,
+          segmentCount,
+          activeSnackbar: snackbarText || null,
+          hasProgressPercent: /\\b\\d{1,2}%/.test(bodyText),
+          hasStopButton: !!stopBtn,
           bodyTextSnippet: bodyText.slice(0, 300),
           bodyTailSnippet: tail
         };
@@ -233,9 +259,18 @@ async function handleFlowStatus(args) {
     });
 
     const val = evalRes?.result?.value;
-    return val && typeof val === "object"
-      ? { ...val, ...detectPolicyBlock(val.bodyTailSnippet || val.bodyTextSnippet || "") }
-      : evalRes;
+    if (!val || typeof val !== "object") return evalRes;
+    const layerState = detectLayerTaskState(val.bodyTailSnippet || val.bodyTextSnippet || "", val.activeSnackbar || "");
+    const isGenerating = Boolean(val.hasProgressPercent || val.hasStopButton || layerState.isExtracting);
+    const { hasProgressPercent, hasStopButton, ...rest } = val;
+    return {
+      ...rest,
+      isGenerating,
+      isFindingSegments: layerState.isFindingSegments,
+      isLayerExtracting: layerState.isExtracting,
+      isLayerExtractedDone: layerState.isExtractedDone,
+      ...detectPolicyBlock(val.bodyTailSnippet || val.bodyTextSnippet || "")
+    };
   }
 
   let payload = await readStatusOnce();
@@ -998,6 +1033,7 @@ async function handleFlowConfigureSettings(args = {}) {
     videoSource,
     aspectRatio,
     resolution,
+    thinkingLevel,
     count,
     model
   } = args;
@@ -1019,6 +1055,11 @@ async function handleFlowConfigureSettings(args = {}) {
   else if (normRes === "2K") postModelRadios.push("2K");
   else if (normRes === "360P") postModelRadios.push("360p");
   else if (normRes === "720P") postModelRadios.push("720p");
+
+  const normThink = thinkingLevel ? String(thinkingLevel).trim().toLowerCase() : "";
+  if (normThink === "low" || normThink === "낮음") postModelRadios.push("낮음");
+  else if (normThink === "medium" || normThink === "보통") postModelRadios.push("보통");
+  else if (normThink === "high" || normThink === "높음") postModelRadios.push("높음");
 
   if (count !== undefined && count !== null) {
     const n = Math.max(1, Math.min(4, Math.round(Number(count))));
@@ -1685,16 +1726,37 @@ async function handleFlowDownloadImages(args) {
   const limit = args?.limit || 50;
   const deleteOriginal = args?.deleteOriginal !== false; // 기본값 true (워터마크 원본 삭제)
   const useTimestamp = args?.useTimestamp === true; // 타임스탬프 난수는 명시 요청 시에만
+  const includeAll = args?.includeAll === true; // 상세 편집 화면에서도 전체 레일 이미지 다운로드 시 true
+  const skipWatermarkRemoval = args?.skipWatermarkRemoval === true;
 
   if (!existsSync(DOWNLOADS_DIR)) {
     mkdirSync(DOWNLOADS_DIR, { recursive: true });
   }
 
   // 1. 브라우저에서 이미지 base64 추출 스크립트 실행
+  // 상세 편집 화면(/edit/)에서는 상단 네비게이션 레일 썸네일(20+장)이 딸려오지 않도록
+  // 기본적으로 현재 편집 중인 최신 메인 이미지(flow-editor-history-step-image img)만 추출한다.
   const extractScript = `(async () => {
-    const imgs = Array.from(document.querySelectorAll('img')).filter(i => 
-      (i.naturalWidth >= 512 && i.naturalHeight >= 512) || i.width >= 512 || i.src.includes('/asb/')
-    );
+    const isEditPage = /\\/edit\\//.test(location.pathname);
+    let imgs = [];
+    if (isEditPage && !${JSON.stringify(includeAll)}) {
+      const histImgs = Array.from(document.querySelectorAll('flow-editor-history-step-image img'))
+        .filter(i => i.naturalWidth >= 128 && i.naturalHeight >= 128);
+      if (histImgs.length > 0) {
+        imgs = [histImgs[0]];
+      } else {
+        imgs = Array.from(document.querySelectorAll('img')).filter(i =>
+          !i.closest('flow-navigation-rail-thumbnail') &&
+          !i.closest('flow-ingredient-chip') &&
+          ((i.naturalWidth >= 512 && i.naturalHeight >= 512) || i.src.includes('/asb/'))
+        ).slice(0, 1);
+      }
+    } else {
+      imgs = Array.from(document.querySelectorAll('img')).filter(i =>
+        !i.closest('flow-navigation-rail-thumbnail') &&
+        ((i.naturalWidth >= 512 && i.naturalHeight >= 512) || i.width >= 512 || i.src.includes('/asb/'))
+      );
+    }
     const results = [];
     for (let i = 0; i < Math.min(imgs.length, ${limit}); i++) {
       const img = imgs[i];
@@ -1704,8 +1766,20 @@ async function handleFlowDownloadImages(args) {
         canvas.height = img.naturalHeight || 768;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0);
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let transparentPixels = 0;
+        const totalPixels = canvas.width * canvas.height;
+        for (let p = 3; p < data.length; p += 4) {
+          if (data[p] < 10) transparentPixels++;
+        }
         const b64 = canvas.toDataURL('image/png').split(',')[1];
-        results.push({ index: i, width: canvas.width, height: canvas.height, b64 });
+        results.push({
+          index: i,
+          width: canvas.width,
+          height: canvas.height,
+          transparentRatio: totalPixels > 0 ? +(transparentPixels / totalPixels).toFixed(4) : 0,
+          b64
+        });
       } catch (e) {
         results.push({ index: i, error: e.toString() });
       }
@@ -1754,7 +1828,13 @@ async function handleFlowDownloadImages(args) {
     const fullPath = join(DOWNLOADS_DIR, fname);
     const buf = Buffer.from(item.b64, "base64");
     await writeFile(fullPath, buf);
-    downloadedFiles.push({ path: fullPath, name: fname });
+    downloadedFiles.push({
+      path: fullPath,
+      name: fname,
+      width: item.width,
+      height: item.height,
+      transparentRatio: item.transparentRatio ?? 0
+    });
   }
 
   // 3. 워터마크 인페인팅 복원 스크립트 실행 (워터마크 원본 사진 자동 삭제).
@@ -1775,12 +1855,14 @@ async function handleFlowDownloadImages(args) {
   }
 
   let inpaintResults = [];
-  try {
-    const res = await runWatermarkRemover(downloadedFiles.map(f => f.path), false, deleteOriginal);
-    const list = Array.isArray(res?.results) ? res.results : [];
-    inpaintResults = downloadedFiles.map((f, i) => ({ name: f.name, path: f.path, result: list[i] ?? res }));
-  } catch (err) {
-    inpaintResults = downloadedFiles.map(f => ({ name: f.name, path: f.path, error: err.message }));
+  if (!skipWatermarkRemoval) {
+    try {
+      const res = await runWatermarkRemover(downloadedFiles.map(f => f.path), false, deleteOriginal);
+      const list = Array.isArray(res?.results) ? res.results : [];
+      inpaintResults = downloadedFiles.map((f, i) => ({ name: f.name, path: f.path, result: list[i] ?? res }));
+    } catch (err) {
+      inpaintResults = downloadedFiles.map(f => ({ name: f.name, path: f.path, error: err.message }));
+    }
   }
 
   return {
@@ -1788,11 +1870,766 @@ async function handleFlowDownloadImages(args) {
       type: "text",
       text: JSON.stringify({
         status: "success",
-        message: `${downloadedFiles.length}장의 이미지를 에이전트가 지정한 파일명으로 다운로드하고 워터마크 인페인팅 복원을 완료했습니다.`,
+        message: skipWatermarkRemoval
+          ? `${downloadedFiles.length}장의 이미지를 다운로드했습니다 (워터마크 제거 생략).`
+          : `${downloadedFiles.length}장의 이미지를 에이전트가 지정한 파일명으로 다운로드하고 워터마크 인페인팅 복원을 완료했습니다.`,
         downloadsDir: DOWNLOADS_DIR,
         downloadedCount: downloadedFiles.length,
         savedFiles: downloadedFiles.map(d => d.name),
+        fileDetails: downloadedFiles,
         inpaintResults
+      }, null, 2)
+    }]
+  };
+}
+
+// ================= Layer Separation & Segment Editing (Nano Banana 3) =================
+
+/**
+ * 16진수 색상 코드를 #RRGGBB 형식으로 정규화하고 유효성을 검증한다.
+ */
+function normalizeHexColor(hexColor) {
+  const raw = String(hexColor ?? "").trim();
+  if (!raw) throw new Error("hexColor 매개변수가 필요합니다 (예: #FF3366).");
+  const stripped = raw.startsWith("#") ? raw.slice(1) : raw;
+  let expanded = stripped;
+  if (/^[0-9a-fA-F]{3}$/.test(stripped)) {
+    expanded = stripped.split("").map(ch => ch + ch).join("");
+  }
+  if (!/^[0-9a-fA-F]{6}$/.test(expanded)) {
+    throw new Error(`유효하지 않은 16진수 색상 코드입니다: ${raw} (예: #FF3366 또는 #F36)`);
+  }
+  return `#${expanded.toUpperCase()}`;
+}
+
+/**
+ * 감지된 세그먼트(레이어) 목록에서 layerIndex 또는 label(+occurrence)으로 대상 레이어를 선택한다.
+ */
+function selectTargetLayer(layers, { layerIndex, label, occurrence = 1 } = {}) {
+  if (!Array.isArray(layers) || layers.length === 0) {
+    throw new Error("감지된 레이어(세그먼트)가 없습니다.");
+  }
+  if (layerIndex !== undefined && layerIndex !== null) {
+    const idx = Number(layerIndex);
+    const found = layers.find(l => l.index === idx) || layers[idx];
+    if (!found) {
+      throw new Error(`유효하지 않은 layerIndex입니다: ${layerIndex} (감지된 레이어: 0~${layers.length - 1})`);
+    }
+    return found;
+  }
+  const q = String(label ?? "").trim().toLowerCase();
+  if (!q) {
+    throw new Error("대상 레이어를 지정하려면 layerIndex 또는 label을 입력해야 합니다.");
+  }
+  const occ = Math.max(1, Math.round(Number(occurrence) || 1));
+  const exact = layers.filter(l => String(l.label || "").toLowerCase() === q);
+  if (exact.length >= occ) return exact[occ - 1];
+  const partial = layers.filter(l => String(l.label || "").toLowerCase().includes(q));
+  if (partial.length >= occ) return partial[occ - 1];
+  throw new Error(
+    `일치하는 레이어를 찾지 못했습니다: label="${label}" (occurrence=${occ}). 사용 가능: ${layers.map(l => `[${l.index}] ${l.label}`).join(", ")}`
+  );
+}
+
+/**
+ * 일괄 레이어 분리(flow_separate_layers) 대상 목록을 필터링·계획한다.
+ */
+function planLayerSeparation(layers, {
+  layerIndices,
+  labels,
+  excludeBackground = true,
+  maxLayers = 6
+} = {}) {
+  if (!Array.isArray(layers) || layers.length === 0) return [];
+  const cap = Math.max(1, Math.min(12, Math.round(Number(maxLayers) || 6)));
+
+  let selected = [];
+  if (Array.isArray(layerIndices) && layerIndices.length > 0) {
+    const seen = new Set();
+    for (const rawIdx of layerIndices) {
+      const idx = Number(rawIdx);
+      const item = layers.find(l => l.index === idx) || layers[idx];
+      if (item && !seen.has(item.index)) {
+        seen.add(item.index);
+        selected.push(item);
+      }
+    }
+  } else {
+    const wantLabels = Array.isArray(labels) && labels.length > 0
+      ? labels.map(s => String(s).trim().toLowerCase()).filter(Boolean)
+      : null;
+
+    selected = layers.filter(l => {
+      const lbl = String(l.label || "").trim().toLowerCase();
+      if (wantLabels) {
+        return wantLabels.some(w => lbl === w || lbl.includes(w));
+      }
+      if (excludeBackground && (lbl === "background" || lbl === "배경")) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  return selected.slice(0, cap);
+}
+
+/**
+ * 프로젝트 그리드 화면이면 이미지 타일을 열어 상세 편집 화면(/edit/)으로 진입한다.
+ */
+async function ensureEditPage(ws, { tileIndex, tileQuery } = {}) {
+  const checkRes = await sendCdp(ws, "Runtime.evaluate", {
+    expression: `({ url: location.href, isEditPage: /\\/edit\\//.test(location.pathname) })`,
+    returnByValue: true
+  });
+  const info = checkRes?.result?.value || {};
+  if (info.isEditPage) {
+    return { navigated: false, url: info.url };
+  }
+
+  // 프로젝트 그리드에서 대상 타일 탐색
+  const tileRes = await sendCdp(ws, "Runtime.evaluate", {
+    expression: `(() => {
+      const tiles = Array.from(document.querySelectorAll('flow-grid-tile-container'));
+      if (tiles.length === 0) return { error: '프로젝트 그리드에서 이미지 타일을 찾지 못했습니다.' };
+      const q = ${JSON.stringify(tileQuery ? String(tileQuery).trim().toLowerCase() : null)};
+      const idx = ${tileIndex !== undefined && tileIndex !== null ? Number(tileIndex) : "null"};
+      let target = null;
+      if (idx !== null && !Number.isNaN(idx)) {
+        target = tiles[idx] || null;
+      } else if (q) {
+        target = tiles.find(t => (t.getAttribute('aria-label') || '').toLowerCase().includes(q)) || null;
+      } else {
+        // 기본: 업로드 파일명이 아닌 첫 번째 생성 이미지 타일 우선, 없으면 첫 번째 타일
+        target = tiles.find(t => {
+          const a = (t.getAttribute('aria-label') || '');
+          return a && !/\\.(png|jpg|jpeg|webp|gif)$/i.test(a.trim());
+        }) || tiles[0];
+      }
+      if (!target) return { error: '지정한 조건과 일치하는 이미지 타일이 없습니다.', availableCount: tiles.length };
+      target.scrollIntoView({ block: 'center' });
+      const r = target.getBoundingClientRect();
+      return {
+        found: true,
+        aria: target.getAttribute('aria-label') || '',
+        x: Math.round(r.x + r.width / 2),
+        y: Math.round(r.y + r.height / 2)
+      };
+    })()`,
+    returnByValue: true
+  });
+
+  const target = tileRes?.result?.value;
+  if (!target?.found) {
+    throw new Error(target?.error || "상세 편집 화면으로 이동할 이미지 타일을 찾지 못했습니다.");
+  }
+
+  await sendCdp(ws, "Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: target.x,
+    y: target.y,
+    button: "left",
+    clickCount: 1
+  });
+  await sendCdp(ws, "Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: target.x,
+    y: target.y,
+    button: "left",
+    clickCount: 1
+  });
+
+  // /edit/ URL 전환 대기 (최대 10초)
+  const start = Date.now();
+  while (Date.now() - start < 10000) {
+    await new Promise(r => setTimeout(r, 300));
+    const cur = await sendCdp(ws, "Runtime.evaluate", {
+      expression: `({ url: location.href, isEditPage: /\\/edit\\//.test(location.pathname) })`,
+      returnByValue: true
+    });
+    if (cur?.result?.value?.isEditPage) {
+      return { navigated: true, clickedTile: target.aria, url: cur.result.value.url };
+    }
+  }
+  throw new Error("이미지 타일을 클릭했으나 상세 편집 화면(/edit/)으로 전환되지 않았습니다.");
+}
+
+/**
+ * 현재 상세 편집 화면의 감지된 세그먼트(레이어) 목록을 읽는다.
+ */
+async function readSegmentsOnce(ws) {
+  const evalRes = await sendCdp(ws, "Runtime.evaluate", {
+    expression: `(() => {
+      const bodyText = document.body ? document.body.innerText : '';
+      const isFindingSegments = /세그먼트 찾는 중|Finding segments|Detecting segments/i.test(bodyText);
+      const overlay = document.querySelector('flow-segment-overlay, .overlay-container');
+      const stageRect = overlay ? overlay.getBoundingClientRect() : null;
+      const boxes = Array.from(document.querySelectorAll('button.segment-box'));
+      const counts = new Map();
+      const layers = boxes.map((b, index) => {
+        const label = (b.getAttribute('aria-label') || 'Layer').trim();
+        const occ = (counts.get(label) || 0) + 1;
+        counts.set(label, occ);
+        const r = b.getBoundingClientRect();
+        const cx = r.x + r.width / 2;
+        const cy = r.y + r.height / 2;
+        let centerXRatio = 0.5;
+        let centerYRatio = 0.5;
+        if (stageRect && stageRect.width > 0 && stageRect.height > 0) {
+          centerXRatio = +((cx - stageRect.left) / stageRect.width).toFixed(3);
+          centerYRatio = +((cy - stageRect.top) / stageRect.height).toFixed(3);
+        }
+        const horiz = centerXRatio < 0.36 ? '좌' : (centerXRatio > 0.64 ? '우' : '중앙');
+        const vert = centerYRatio < 0.36 ? '상' : (centerYRatio > 0.64 ? '하' : '중');
+        return {
+          index,
+          label,
+          occurrence: occ,
+          x: Math.round(r.x),
+          y: Math.round(r.y),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+          centerX: Math.round(cx),
+          centerY: Math.round(cy),
+          centerXRatio,
+          centerYRatio,
+          region: horiz === '중앙' && vert === '중' ? '정중앙' : (horiz === '중앙' ? vert + '단 중앙' : horiz + vert)
+        };
+      });
+      return {
+        url: location.href,
+        isEditPage: /\\/edit\\//.test(location.pathname),
+        isFindingSegments,
+        layerCount: layers.length,
+        layers
+      };
+    })()`,
+    returnByValue: true
+  });
+  return evalRes?.result?.value || { isEditPage: false, isFindingSegments: false, layerCount: 0, layers: [] };
+}
+
+/**
+ * 세그먼트 분석이 끝나고 button.segment-box 목록이 채워질 때까지 대기한다.
+ */
+async function waitForSegmentsReady(ws, timeoutMs = 25000) {
+  const start = Date.now();
+  let state = await readSegmentsOnce(ws);
+  while (Date.now() - start < timeoutMs) {
+    if (state.layerCount > 0 && !state.isFindingSegments) {
+      return state;
+    }
+    await new Promise(r => setTimeout(r, 500));
+    state = await readSegmentsOnce(ws);
+  }
+  return state;
+}
+
+/**
+ * [레이어 분리] 현재 이미지(또는 그리드에서 지정한 타일)의 자동 감지 세그먼트(레이어) 목록을 조회한다.
+ */
+async function handleFlowListLayers(args = {}) {
+  const {
+    tileIndex,
+    tileQuery,
+    waitForSegments = true,
+    timeoutMs = 25000
+  } = args;
+
+  const ws = await getActiveWs();
+  const nav = await ensureEditPage(ws, { tileIndex, tileQuery });
+  const state = waitForSegments
+    ? await waitForSegmentsReady(ws, Math.min(Math.max(Number(timeoutMs) || 25000, 2000), 90000))
+    : await readSegmentsOnce(ws);
+
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        status: state.layerCount > 0 ? "success" : "warning",
+        message: state.layerCount > 0
+          ? `${state.layerCount}개의 레이어(세그먼트)가 감지되었습니다.`
+          : (state.isFindingSegments ? "세그먼트 분석이 아직 진행 중입니다." : "감지된 레이어(세그먼트)가 없습니다."),
+        navigatedFromGrid: nav.navigated,
+        ...(nav.clickedTile ? { clickedTile: nav.clickedTile } : {}),
+        ...state
+      }, null, 2)
+    }]
+  };
+}
+
+/**
+ * 팝오버나 오버레이 백드롭이 열려 있으면 ESC로 정리한다.
+ */
+async function dismissOverlays(ws) {
+  await sendCdp(ws, "Runtime.evaluate", {
+    expression: `(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    })()`
+  });
+  await new Promise(r => setTimeout(r, 180));
+}
+
+/**
+ * 특정 인덱스의 button.segment-box를 물리 클릭해 .segment-edit-popover를 연다.
+ */
+async function clickSegmentBoxByIndex(ws, index) {
+  await dismissOverlays(ws);
+
+  const locRes = await sendCdp(ws, "Runtime.evaluate", {
+    expression: `(() => {
+      const boxes = Array.from(document.querySelectorAll('button.segment-box'));
+      const b = boxes[${Number(index)}];
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      const x = Math.round(r.x + r.width / 2);
+      const y = Math.round(r.y + r.height / 2);
+      const hit = document.elementFromPoint(x, y);
+      window.__flowSegmentTarget = b;
+      return {
+        label: b.getAttribute('aria-label') || '',
+        x, y,
+        hitsTarget: !!hit && (hit === b || b.contains(hit) || hit.contains(b))
+      };
+    })()`,
+    returnByValue: true
+  });
+
+  const info = locRes?.result?.value;
+  if (!info) throw new Error(`세그먼트 버튼(index=${index})을 찾지 못했습니다.`);
+
+  if (info.hitsTarget && info.x > 0 && info.y > 0) {
+    await sendCdp(ws, "Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: info.x,
+      y: info.y,
+      button: "left",
+      clickCount: 1
+    });
+    await sendCdp(ws, "Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: info.x,
+      y: info.y,
+      button: "left",
+      clickCount: 1
+    });
+  } else {
+    await sendCdp(ws, "Runtime.evaluate", {
+      expression: `(() => { if (window.__flowSegmentTarget) window.__flowSegmentTarget.click(); })()`
+    });
+  }
+
+  // .segment-edit-popover 오픈 대기 (최대 4초)
+  const start = Date.now();
+  while (Date.now() - start < 4000) {
+    await new Promise(r => setTimeout(r, 150));
+    const pop = await sendCdp(ws, "Runtime.evaluate", {
+      expression: `!!document.querySelector('.segment-edit-popover')`,
+      returnByValue: true
+    });
+    if (pop?.result?.value) return info;
+  }
+  throw new Error(`세그먼트 [${index}] (${info.label}) 클릭 후 편집 팝오버(.segment-edit-popover)가 열리지 않았습니다.`);
+}
+
+/**
+ * 레이어 작업(추출/배경 삭제/변경사항 적용)이 끝날 때까지 대기한다.
+ */
+async function waitForLayerActionComplete(ws, { initialHistSrc = "", timeoutMs = 90000, pollIntervalMs = 1500, expectExtractSnackbar = false } = {}) {
+  const start = Date.now();
+  let sawBusy = false;
+  let lastSnapshot = null;
+
+  while (Date.now() - start < timeoutMs) {
+    await new Promise(r => setTimeout(r, pollIntervalMs));
+    const evalRes = await sendCdp(ws, "Runtime.evaluate", {
+      expression: `(() => {
+        const bodyText = document.body ? document.body.innerText : '';
+        const snackbar = Array.from(document.querySelectorAll('.mat-mdc-snack-bar-container, [role="status"], [role="alert"]'))
+          .map(el => (el.innerText || '').trim())
+          .filter(Boolean)
+          .join(' | ');
+        const hasViewImageBtn = Array.from(document.querySelectorAll('button'))
+          .some(b => /이미지 보기|View image/i.test((b.innerText || '').trim()));
+        const histImg = document.querySelector('flow-editor-history-step-image img');
+        const histSrc = histImg ? histImg.src : '';
+        const hasPercent = /\\b\\d{1,2}%/.test(bodyText);
+        const hasStop = !!document.querySelector('[aria-label*="중지"], [aria-label*="Stop"]');
+        return {
+          url: location.href,
+          snackbar,
+          hasViewImageBtn,
+          histSrc,
+          hasPercent,
+          hasStop,
+          bodyTail: bodyText.slice(-600)
+        };
+      })()`,
+      returnByValue: true
+    });
+
+    const snap = evalRes?.result?.value || {};
+    lastSnapshot = snap;
+    const policy = detectPolicyBlock(snap.bodyTail || snap.snackbar || "");
+    if (policy.policyBlocked) {
+      return { completed: false, policyBlocked: true, ...policy, waitedMs: Date.now() - start, snapshot: snap };
+    }
+
+    const layerState = detectLayerTaskState(snap.bodyTail || "", snap.snackbar || "");
+    const busy = Boolean(snap.hasPercent || snap.hasStop || layerState.isExtracting);
+    if (busy) sawBusy = true;
+
+    if (expectExtractSnackbar && (layerState.isExtractedDone || snap.hasViewImageBtn)) {
+      return { completed: true, via: "snackbar_done", waitedMs: Date.now() - start, snapshot: snap };
+    }
+    if (initialHistSrc && snap.histSrc && snap.histSrc !== initialHistSrc && !busy) {
+      return { completed: true, via: "history_updated", waitedMs: Date.now() - start, snapshot: snap };
+    }
+    if (sawBusy && !busy) {
+      return { completed: true, via: "busy_cleared", waitedMs: Date.now() - start, snapshot: snap };
+    }
+  }
+
+  return { completed: false, timedOut: true, waitedMs: Date.now() - start, snapshot: lastSnapshot };
+}
+
+/**
+ * [레이어 분리·편집 전용] Nano Banana 3 세그먼트(레이어) 하나를 선택해
+ * 추출(extract), 배경 삭제(remove_background), 부분 수정(edit), 색상 변경(recolor), 삭제(delete)를 수행한다.
+ */
+async function handleFlowEditLayer(args = {}) {
+  const {
+    action = "extract",
+    layerIndex,
+    label,
+    occurrence = 1,
+    prompt,
+    hexColor,
+    applyChanges = true,
+    wait = true,
+    timeoutMs = 90000,
+    openResult = true,
+    download = false,
+    filename,
+    prefix,
+    deleteOriginal = true,
+    skipWatermarkRemoval = false,
+    sanitizePolicy = true,
+    tileIndex,
+    tileQuery
+  } = args;
+
+  const validActions = ["extract", "remove_background", "edit", "recolor", "delete"];
+  if (!validActions.includes(action)) {
+    throw new Error(`지원하지 않는 action입니다: ${action} (지원: ${validActions.join(", ")})`);
+  }
+
+  let validatedHex = null;
+  if (action === "recolor") {
+    validatedHex = normalizeHexColor(hexColor);
+  }
+  let finalPrompt = null;
+  let sanitizedTerms = [];
+  if (action === "edit") {
+    const rawPrompt = String(prompt ?? "").trim();
+    if (!rawPrompt) throw new Error("action='edit'에는 prompt 매개변수가 필요합니다.");
+    if (sanitizePolicy && typeof sanitizePolicyTerms === "function") {
+      const res = sanitizePolicyTerms(rawPrompt);
+      finalPrompt = res.text;
+      sanitizedTerms = res.replacements;
+    } else {
+      finalPrompt = rawPrompt;
+    }
+  }
+
+  const ws = await getActiveWs();
+  await ensureEditPage(ws, { tileIndex, tileQuery });
+  const segState = await waitForSegmentsReady(ws, 25000);
+  const target = selectTargetLayer(segState.layers, { layerIndex, label, occurrence });
+
+  const initialHistRes = await sendCdp(ws, "Runtime.evaluate", {
+    expression: `(document.querySelector('flow-editor-history-step-image img')?.src || '')`,
+    returnByValue: true
+  });
+  const initialHistSrc = initialHistRes?.result?.value || "";
+
+  await clickSegmentBoxByIndex(ws, target.index);
+
+  let actionDetail = {};
+  let expectExtractSnackbar = false;
+
+  if (action === "extract" || action === "remove_background") {
+    expectExtractSnackbar = action === "extract";
+    await handleFlowClick({ selector: '.segment-edit-popover button[aria-label="추출"]' });
+    await new Promise(r => setTimeout(r, 250));
+
+    // 0: 배경 삭제 NB3 (background_replace), 1: 추출 NB3 (library_add)
+    const optionIndex = action === "remove_background" ? 0 : 1;
+    const selectRes = await sendCdp(ws, "Runtime.evaluate", {
+      expression: `(() => {
+        const btns = Array.from(document.querySelectorAll('.extract-panel button'));
+        const btn = btns[${optionIndex}];
+        if (!btn) return { ok: false, error: '추출 패널 옵션 버튼을 찾지 못했습니다.', count: btns.length };
+        if (btn.getAttribute('aria-pressed') !== 'true') {
+          btn.click();
+        }
+        return { ok: true, label: (btn.innerText || '').trim().replace(/\\s+/g, ' ') };
+      })()`,
+      returnByValue: true
+    });
+    if (!selectRes?.result?.value?.ok) {
+      throw new Error(selectRes?.result?.value?.error || "추출 옵션 선택 실패");
+    }
+    actionDetail.selectedOption = selectRes.result.value.label;
+    await new Promise(r => setTimeout(r, 250));
+
+    // 완료 버튼 클릭
+    const doneClick = await handleFlowClick({ selector: ".extract-panel button.flow-button-secondary" });
+    actionDetail.doneClick = doneClick;
+  } else if (action === "edit") {
+    await handleFlowClick({ selector: '.segment-edit-popover button[aria-label="수정"]' });
+    await new Promise(r => setTimeout(r, 250));
+
+    const typeRes = await sendCdp(ws, "Runtime.evaluate", {
+      expression: `(() => {
+        const box = document.querySelector('flow-segment-prompt-box');
+        if (!box) return { ok: false, error: '세그먼트 프롬프트 박스를 찾지 못했습니다.' };
+        const ed = box.querySelector('[contenteditable="true"], .ProseMirror, textarea, input');
+        if (!ed) return { ok: false, error: '세그먼트 프롬프트 입력창을 찾지 못했습니다.' };
+        ed.focus();
+        if (ed.isContentEditable) {
+          document.execCommand('selectAll', false, null);
+          document.execCommand('delete', false, null);
+          document.execCommand('insertText', false, ${JSON.stringify(finalPrompt)});
+          ed.dispatchEvent(new Event('input', { bubbles: true }));
+        } else {
+          ed.value = ${JSON.stringify(finalPrompt)};
+          ed.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        return { ok: true };
+      })()`,
+      returnByValue: true
+    });
+    if (!typeRes?.result?.value?.ok) {
+      throw new Error(typeRes?.result?.value?.error || "세그먼트 프롬프트 입력 실패");
+    }
+    await new Promise(r => setTimeout(r, 250));
+    await handleFlowClick({ selector: 'flow-segment-prompt-box button[aria-label="생성 시작"]' });
+    actionDetail.prompt = finalPrompt;
+    if (sanitizedTerms.length > 0) actionDetail.sanitizedTerms = sanitizedTerms;
+  } else if (action === "recolor") {
+    await handleFlowClick({ selector: '.segment-edit-popover button[aria-label="색상"]' });
+    await new Promise(r => setTimeout(r, 250));
+
+    const colorRes = await sendCdp(ws, "Runtime.evaluate", {
+      expression: `(() => {
+        const picker = document.querySelector('flow-segment-color-picker');
+        if (!picker) return { ok: false, error: '색상 피커를 찾지 못했습니다.' };
+        const inp = picker.querySelector('input[type="text"], input');
+        if (!inp) return { ok: false, error: 'HEX 색상 입력창을 찾지 못했습니다.' };
+        inp.focus();
+        inp.value = ${JSON.stringify(validatedHex)};
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        return { ok: true, value: inp.value };
+      })()`,
+      returnByValue: true
+    });
+    if (!colorRes?.result?.value?.ok) {
+      throw new Error(colorRes?.result?.value?.error || "HEX 색상 입력 실패");
+    }
+    await new Promise(r => setTimeout(r, 200));
+    await handleFlowClick({ selector: "flow-segment-color-picker button.done-button" });
+    actionDetail.hexColor = validatedHex;
+
+    if (applyChanges) {
+      await new Promise(r => setTimeout(r, 350));
+      actionDetail.applyClick = await handleFlowClick({ selector: "button.submit-label-button" });
+    }
+  } else if (action === "delete") {
+    await handleFlowClick({ selector: '.segment-edit-popover button[aria-label="삭제"]' });
+    if (applyChanges) {
+      await new Promise(r => setTimeout(r, 350));
+      actionDetail.applyClick = await handleFlowClick({ selector: "button.submit-label-button" });
+    }
+  }
+
+  let waitResult = null;
+  let openedResultUrl = null;
+  let downloadResult = null;
+
+  const shouldWait = wait && (action === "extract" || action === "remove_background" || action === "edit" || applyChanges);
+  if (shouldWait) {
+    waitResult = await waitForLayerActionComplete(ws, {
+      initialHistSrc,
+      timeoutMs: Math.min(Math.max(Number(timeoutMs) || 90000, 5000), 180000),
+      expectExtractSnackbar
+    });
+
+    if (action === "extract" && waitResult.completed && openResult) {
+      await handleFlowClick({ selector: "이미지 보기" });
+      await new Promise(r => setTimeout(r, 1500));
+      const urlRes = await sendCdp(ws, "Runtime.evaluate", {
+        expression: `location.href`,
+        returnByValue: true
+      });
+      openedResultUrl = urlRes?.result?.value || null;
+    }
+
+    if (download && waitResult.completed) {
+      const safeLabel = String(target.label || "Layer").replace(/[^a-zA-Z0-9가-힣_-]+/g, "_");
+      const dlName = filename || `${prefix || "Flow_Layer"}_${String(target.index + 1).padStart(2, "0")}_${safeLabel}.png`;
+      const dlRes = await handleFlowDownloadImages({
+        filename: dlName,
+        limit: 1,
+        deleteOriginal,
+        skipWatermarkRemoval
+      });
+      try {
+        downloadResult = JSON.parse(dlRes.content[0].text);
+      } catch {
+        downloadResult = dlRes;
+      }
+    }
+  }
+
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        status: waitResult?.policyBlocked ? "policy_blocked" : (waitResult?.timedOut ? "timeout" : "success"),
+        action,
+        targetLayer: target,
+        actionDetail,
+        ...(waitResult ? { waitResult } : {}),
+        ...(openedResultUrl ? { openedResultUrl } : {}),
+        ...(downloadResult ? { downloadResult } : {})
+      }, null, 2)
+    }]
+  };
+}
+
+/**
+ * [일괄 레이어 분리 전용] 현재 이미지(또는 그리드에서 지정한 타일)의 여러 레이어를
+ * 순차적으로 Nano Banana 3 추출(트루 투명 PNG) → 다운로드 → 원본 복귀하여 레이어 번들로 저장한다.
+ */
+async function handleFlowSeparateLayers(args = {}) {
+  const {
+    tileIndex,
+    tileQuery,
+    layerIndices,
+    labels,
+    excludeBackground = true,
+    maxLayers = 6,
+    prefix = "Flow_Layer",
+    destinationFolder,
+    deleteOriginal = true,
+    skipWatermarkRemoval = false,
+    timeoutPerLayerMs = 90000
+  } = args;
+
+  const ws = await getActiveWs();
+  await ensureEditPage(ws, { tileIndex, tileQuery });
+  const initialState = await waitForSegmentsReady(ws, 25000);
+  const originUrl = initialState.url;
+
+  const targets = planLayerSeparation(initialState.layers, {
+    layerIndices,
+    labels,
+    excludeBackground,
+    maxLayers
+  });
+
+  if (targets.length === 0) {
+    return {
+      content: [{
+        type: "text",
+        text: JSON.stringify({
+          status: "warning",
+          message: "분리할 대상 레이어가 없습니다.",
+          originUrl,
+          detectedLayers: initialState.layers
+        }, null, 2)
+      }]
+    };
+  }
+
+  const results = [];
+  const savedPaths = [];
+
+  for (let i = 0; i < targets.length; i++) {
+    const layer = targets[i];
+    // 첫 번째가 아니면 원본 /edit/ URL로 복귀 후 세그먼트 로드 대기
+    if (i > 0) {
+      await sendCdp(ws, "Page.navigate", { url: originUrl });
+      await new Promise(r => setTimeout(r, 1200));
+      await waitForSegmentsReady(ws, 25000);
+    }
+
+    const safeLabel = String(layer.label || "Layer").replace(/[^a-zA-Z0-9가-힣_-]+/g, "_");
+    const fname = `${prefix}_${String(i + 1).padStart(2, "0")}_${safeLabel}.png`;
+
+    try {
+      const editRes = await handleFlowEditLayer({
+        action: "extract",
+        layerIndex: layer.index,
+        wait: true,
+        timeoutMs: timeoutPerLayerMs,
+        openResult: true,
+        download: true,
+        filename: fname,
+        deleteOriginal,
+        skipWatermarkRemoval
+      });
+      const parsed = JSON.parse(editRes.content[0].text);
+      const savedFile = parsed?.downloadResult?.fileDetails?.[0] || null;
+      if (savedFile?.path) savedPaths.push(savedFile.path);
+      results.push({
+        order: i + 1,
+        layerIndex: layer.index,
+        label: layer.label,
+        status: parsed.status,
+        openedResultUrl: parsed.openedResultUrl || null,
+        savedFile
+      });
+    } catch (err) {
+      results.push({
+        order: i + 1,
+        layerIndex: layer.index,
+        label: layer.label,
+        status: "error",
+        error: err.message
+      });
+    }
+  }
+
+  // 원본 편집 화면으로 복귀
+  await sendCdp(ws, "Page.navigate", { url: originUrl });
+
+  // destinationFolder 지정 시 추출된 투명 PNG 일괄 복사
+  const copied = [];
+  if (destinationFolder && savedPaths.length > 0) {
+    if (!existsSync(destinationFolder)) mkdirSync(destinationFolder, { recursive: true });
+    for (const srcPath of savedPaths) {
+      if (!existsSync(srcPath)) continue;
+      const destPath = join(destinationFolder, basename(srcPath));
+      copyFileSync(srcPath, destPath);
+      copied.push({ source: srcPath, destination: destPath });
+    }
+  }
+
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        status: "success",
+        message: `총 ${targets.length}개 레이어 중 ${savedPaths.length}개를 트루 투명 PNG로 분리·저장했습니다.`,
+        originUrl,
+        downloadsDir: DOWNLOADS_DIR,
+        plannedCount: targets.length,
+        savedCount: savedPaths.length,
+        results,
+        ...(copied.length > 0 ? { copied } : {})
       }, null, 2)
     }]
   };
@@ -2012,13 +2849,15 @@ const TOOLS = [
         prefix: { type: "string", description: "파일명 목록 미지정 시 사용할 파일명 접두사 (예: BAD_APPLE, YARARARA, ZERO_TWO, 드림모드). 기본값: Flow_Image" },
         limit: { type: "number", description: "다운로드할 최대 이미지 장수 (기본값: 50)" },
         deleteOriginal: { type: "boolean", description: "워터마크 인페인팅 복원 후 워터마크가 있던 원본 사진을 삭제할지 여부 (기본값: true)" },
-        useTimestamp: { type: "boolean", description: "타임스탬프 난수를 파일명에 붙일지 여부 (기본값: false, 기본은 깔끔한 연번)" }
+        useTimestamp: { type: "boolean", description: "타임스탬프 난수를 파일명에 붙일지 여부 (기본값: false, 기본은 깔끔한 연번)" },
+        includeAll: { type: "boolean", description: "상세 편집 화면(/edit/)에서도 현재 메인 이미지 외에 페이지의 다른 이미지까지 모두 다운로드할지 여부 (기본값: false)" },
+        skipWatermarkRemoval: { type: "boolean", description: "워터마크 제거 스크립트 실행을 생략할지 여부 (기본값: false)" }
       }
     }
   },
   {
     name: "flow_configure_settings",
-    description: "[공통 모드/옵션 전환] Google Flow 하단 설정 팝오버를 열어 모드(image: 이미지/썸네일/자켓, video: 동영상 클립), 모델(Nano Banana 3, Nano Banana 2.1 등), 동영상 방식(frames/ingredients), 화면 비율(16:9/1:1/9:16/4:3/3:4 — 이미지 드롭다운·동영상 라디오 모두 지원), 해상도(이미지: 1K/2K, 동영상: 360p/720p), 생성 개수(1~4)를 전환·설정합니다.",
+    description: "[공통 모드/옵션 전환] Google Flow 하단 설정 팝오버를 열어 모드(image: 이미지/썸네일/자켓, video: 동영상 클립), 모델(Nano Banana 3, Nano Banana 2.1 등), 동영상 방식(frames/ingredients), 화면 비율(16:9/1:1/9:16/4:3/3:4 — 이미지 드롭다운·동영상 라디오 모두 지원), 해상도(이미지: 1K/2K, 동영상: 360p/720p), 사고 수준(low/medium/high), 생성 개수(1~4)를 전환·설정합니다.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2026,8 +2865,69 @@ const TOOLS = [
         videoSource: { type: "string", enum: ["frames", "ingredients"], description: "동영상 첨부 방식 ('frames': 프레임, 'ingredients': 소재)" },
         aspectRatio: { type: "string", enum: ["16:9", "1:1", "9:16", "4:3", "3:4"], description: "화면 비율 ('16:9': 직사각형 와이드, '1:1': 정사각형 자켓/프로필 등)" },
         resolution: { type: "string", enum: ["1K", "2K", "360p", "720p"], description: "해상도 (이미지 Nano Banana 3: '1K'/'2K', 동영상: '360p'/'720p')" },
+        thinkingLevel: { type: "string", enum: ["low", "medium", "high"], description: "Nano Banana 3 사고 수준 ('low': 낮음, 'medium': 보통, 'high': 높음)" },
         count: { type: "number", description: "한 번에 생성할 개수 (1 ~ 4)" },
         model: { type: "string", description: "모델명 부분 일치 (예: 'Nano Banana 3', 'Nano Banana 2.1', 'Nano Banana 2 Lite', 'Veo')" }
+      }
+    }
+  },
+  {
+    name: "flow_list_layers",
+    description: "[레이어 분리 전용] Google Flow 이미지 상세 편집 화면(/edit/)에서 Nano Banana 3가 자동 감지한 레이어(세그먼트: Background, Character, Logo text 등) 목록과 위치·영역 정보를 조회합니다. 프로젝트 그리드 화면이면 지정한 타일(또는 첫 번째 생성 이미지)을 자동으로 열어 세그먼트 분석 완료까지 대기합니다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tileIndex: { type: "number", description: "프로젝트 그리드 화면일 때 열 이미지 타일 인덱스 (0부터 시작, 생략 시 첫 번째 생성 이미지)" },
+        tileQuery: { type: "string", description: "프로젝트 그리드 화면일 때 열 이미지 타일의 aria-label 부분 일치 검색어" },
+        waitForSegments: { type: "boolean", description: "세그먼트 분석('세그먼트 찾는 중')이 끝날 때까지 대기할지 여부 (기본값: true)" },
+        timeoutMs: { type: "number", description: "세그먼트 감지 최대 대기 시간(ms, 기본값: 25000)" }
+      }
+    }
+  },
+  {
+    name: "flow_edit_layer",
+    description: "[레이어 분리·편집 전용] 상세 편집 화면에서 특정 레이어(세그먼트)를 선택해 추출(extract: 트루 투명 PNG 새 애셋 생성), 배경 삭제(remove_background), 부분 수정(edit), 정밀 HEX 색상 변경(recolor), 삭제 및 배경 인페인팅 복원(delete)을 수행합니다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["extract", "remove_background", "edit", "recolor", "delete"], description: "수행할 레이어 작업 ('extract': 투명 PNG 레이어 추출 NB3, 'remove_background': 배경 삭제 NB3, 'edit': 프롬프트 부분 수정, 'recolor': HEX 색상 변경, 'delete': 객체 삭제 및 배경 복원). 기본값: 'extract'" },
+        layerIndex: { type: "number", description: "flow_list_layers로 조회한 대상 레이어 인덱스 (0부터 시작)" },
+        label: { type: "string", description: "대상 레이어 라벨명 (예: 'Character', 'Background', 'Logo text', 'Bird'). layerIndex 미지정 시 사용" },
+        occurrence: { type: "number", description: "같은 라벨이 여러 개일 때 몇 번째 항목인지 (1부터 시작, 기본값: 1)" },
+        prompt: { type: "string", description: "action='edit'일 때 해당 레이어에 적용할 수정 프롬프트" },
+        hexColor: { type: "string", description: "action='recolor'일 때 적용할 16진수 색상 코드 (예: '#FF3366')" },
+        applyChanges: { type: "boolean", description: "action='recolor'/'delete' 시 하단 '변경사항 N개 적용' 버튼을 즉시 클릭할지 여부 (기본값: true). 여러 레이어를 한 번에 묶어 적용하려면 마지막 호출만 true로 설정" },
+        wait: { type: "boolean", description: "추출/적용이 완료될 때까지 대기할지 여부 (기본값: true)" },
+        timeoutMs: { type: "number", description: "완료 최대 대기 시간(ms, 기본값: 90000)" },
+        openResult: { type: "boolean", description: "action='extract' 완료 시 스낵바의 '이미지 보기'를 클릭해 추출된 투명 PNG 애셋으로 이동할지 여부 (기본값: true)" },
+        download: { type: "boolean", description: "완료 후 추출/수정된 결과 이미지를 로컬 Downloads/GoogleFlow_Downloads에 바로 저장할지 여부 (기본값: false)" },
+        filename: { type: "string", description: "download=true일 때 저장할 파일명" },
+        prefix: { type: "string", description: "download=true이고 filename 미지정 시 파일명 접두사 (기본값: Flow_Layer)" },
+        deleteOriginal: { type: "boolean", description: "워터마크 제거 후 원본 삭제 여부 (기본값: true)" },
+        skipWatermarkRemoval: { type: "boolean", description: "워터마크 제거 생략 여부 (기본값: false)" },
+        sanitizePolicy: { type: "boolean", description: "action='edit' 프롬프트 정책 오탐 어휘 순화 여부 (기본값: true)" },
+        tileIndex: { type: "number", description: "그리드 화면일 때 먼저 열 타일 인덱스" },
+        tileQuery: { type: "string", description: "그리드 화면일 때 먼저 열 타일 검색어" }
+      }
+    }
+  },
+  {
+    name: "flow_separate_layers",
+    description: "[일괄 레이어 분리 전용] 하나의 이미지에서 여러 레이어(세그먼트)를 순차적으로 Nano Banana 3 추출(트루 투명 알파 PNG)하여 로컬 폴더에 레이어별 파일 번들로 일괄 저장합니다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tileIndex: { type: "number", description: "그리드 화면일 때 열 이미지 타일 인덱스" },
+        tileQuery: { type: "string", description: "그리드 화면일 때 열 이미지 타일 검색어" },
+        layerIndices: { type: "array", items: { type: "number" }, description: "추출할 레이어 인덱스 목록 (지정 시 labels/excludeBackground보다 우선)" },
+        labels: { type: "array", items: { type: "string" }, description: "추출할 레이어 라벨 필터 목록 (예: ['Character', 'Logo text'])" },
+        excludeBackground: { type: "boolean", description: "layerIndices/labels 미지정 시 Background 레이어를 제외할지 여부 (기본값: true)" },
+        maxLayers: { type: "number", description: "한 번에 추출할 최대 레이어 수 (1~12, 기본값: 6)" },
+        prefix: { type: "string", description: "저장 파일명 접두사 (기본값: Flow_Layer -> Flow_Layer_01_Character.png)" },
+        destinationFolder: { type: "string", description: "지정 시 추출된 투명 PNG들을 해당 폴더로 함께 복사" },
+        deleteOriginal: { type: "boolean", description: "워터마크 제거 후 원본 삭제 여부 (기본값: true)" },
+        skipWatermarkRemoval: { type: "boolean", description: "워터마크 제거 생략 여부 (기본값: false)" },
+        timeoutPerLayerMs: { type: "number", description: "레이어당 추출 최대 대기 시간(ms, 기본값: 90000)" }
       }
     }
   },
@@ -2107,7 +3007,7 @@ async function handleRpc(req) {
       },
       serverInfo: {
         name: "google-flow-custom",
-        version: "1.2.0"
+        version: "1.3.0"
       }
     });
     return;
@@ -2142,6 +3042,9 @@ async function handleRpc(req) {
         case "flow_remove_watermarks": res = await handleFlowRemoveWatermarks(args); break;
         case "flow_download_images": res = await handleFlowDownloadImages(args); break;
         case "flow_configure_settings": res = await handleFlowConfigureSettings(args); break;
+        case "flow_list_layers": res = await handleFlowListLayers(args); break;
+        case "flow_edit_layer": res = await handleFlowEditLayer(args); break;
+        case "flow_separate_layers": res = await handleFlowSeparateLayers(args); break;
         case "flow_generate_video": res = await handleFlowGenerateVideo(args); break;
         case "flow_download_videos": res = await handleFlowDownloadVideos(args); break;
         default:
