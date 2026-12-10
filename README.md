@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="docs/badges/dotnet.svg" alt=".NET 10" />
-  <img src="docs/badges/avalonia.svg" alt="Avalonia UI 12.0.5" />
+  <img src="docs/badges/avalonia.svg" alt="Avalonia UI 12.2.1" />
   <img src="docs/badges/webview2.svg" alt="WebView2" />
   <img src="docs/badges/platform.svg" alt="Platform Windows x64" />
   <img src="docs/badges/version.svg" alt="Version 1.2.0" />
@@ -63,7 +63,7 @@
 ## 🛠️ 기술 스택
 
 - **프레임워크**: [.NET 10](https://dotnet.microsoft.com/)
-- **UI 툴킷**: [Avalonia UI 12.0.5](https://avaloniaui.net/) + `Avalonia.Controls.WebView 12.0.1`
+- **UI 툴킷**: [Avalonia UI 12.2.1](https://avaloniaui.net/) + `Avalonia.Controls.WebView 12.1.2`
 - **웹 런타임**: [Microsoft.Web.WebView2 1.0.3124.44](https://developer.microsoft.com/microsoft-edge/webview2/) (Chromium)
 - **에이전트 제어**: Node.js 내장 WebSocket 기반 Chrome DevTools Protocol (CDP)
 - **대상 OS**: Windows 10 / 11 (64-bit)
