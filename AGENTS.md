@@ -109,3 +109,23 @@ dotnet publish "google flow custom/google flow custom.csproj" -c Release -r win-
   - `taskType: "rhythm_jacket"` (리듬게임 자켓): **직사각형 `16:9` x4 + 정사각형 `1:1` x4 (총 8장)** 연속 제출 기본.
   - 검증: `node mcp/scripts/check_image_defaults.mjs` 추가 및 기존 4종 테스트 전부 통과.
 - **`Scripts/remove_watermark.py` 2K 및 RGBA 투명 PNG 대응:** 하이패스 시그마(`9.0 * s`), 템플릿 보간(`s > 1`일 때 `INTER_LINEAR`), 마스크 팽창 커널, 인페인팅 반경을 해상도 배율 `s = w / 1376`에 비례하도록 보강. 실제 투명 픽셀이 있는 RGBA PNG는 알파 합성 기반으로 오감지를 막고, 워터마크 제거 시 알파 채널도 함께 인페인팅(주변이 투명하면 마스크 영역 알파 0 정리)해 불투명 얼룩을 남기지 않음. `detect_and_create_watermark_mask(img) -> (mask, detected_type)` 시그니처(`adb-mcp` 호환) 유지.
+
+---
+
+## 2026-12-10 Nano Banana 3 레이어 분리 · 세그먼트 편집 MCP 확장 (`mcp/index.mjs` v1.3.0)
+- **실측 UI 구조 (`/project/{id}/edit/{assetId}`):**
+  - 상세 편집 화면 진입 시 자동 세그먼트 감지(`세그먼트 찾는 중` → `flow-segment-overlay` 내 `button.segment-box` 생성, 각 `aria-label`이 `Background`, `Character`, `Logo text`, `Person`, `Dress` 등).
+  - `button.segment-box` 클릭 시 `.segment-edit-popover` 팝오버가 열리며 `.mode-pill-row`에 4개 모드(`수정`/`추출`/`색상`/`삭제`) 제공:
+    - `추출`(`.extract-panel`): `배경 삭제 NB3`(`background_replace`) 또는 `추출 NB3`(`library_add`) 토글 후 `완료`(`button.flow-button-secondary`) 클릭 시 즉시 실행. 완료 스낵바(`{Label} 추출됨` + `이미지 보기`) 클릭 시 트루 투명 알파 PNG 새 애셋으로 이동(`transparentRatio` 실측 91.85%).
+    - `색상`(`flow-segment-color-picker`): HEX 입력(`input`) + `완료`(`button.done-button`) → 변경사항 큐에 추가 → 하단 `button.submit-label-button`(`변경사항 N개 적용`) 클릭으로 적용.
+    - `삭제`: 변경사항 큐에 추가 → `button.submit-label-button` 클릭으로 삭제 + 배경 자동 인페인팅 복원.
+    - `수정`(`flow-segment-prompt-box`): `[contenteditable]` 프롬프트 입력 + `생성 시작` 클릭.
+- **신규 MCP 도구 3종 추가:**
+  - `flow_list_layers`: 현재 `/edit/`(또는 그리드에서 지정한 타일 자동 진입)의 자동 감지 세그먼트 목록(`index`, `label`, `occurrence`, 좌표, `region` 힌트) 조회.
+  - `flow_edit_layer`: 단일 레이어에 대해 `extract` / `remove_background` / `edit` / `recolor` / `delete` 원스톱 실행 (`wait`, `openResult`, `download`, `applyChanges` 지원).
+  - `flow_separate_layers`: 여러 레이어(`layerIndices` / `labels` / 기본 `excludeBackground: true`)를 순차 추출 → 트루 투명 PNG 저장 → 원본 `/edit/` 복귀 → 선택적 `destinationFolder` 복사.
+- **기존 도구 보강:**
+  - `flow_status`: `추출 중…`/`배경 삭제 중…`/`세그먼트 찾는 중` 스낵바·텍스트 감지(`detectLayerTaskState`), `isEditPage`, `segmentCount`, `isFindingSegments`, `isLayerExtracting`, `activeSnackbar` 추가.
+  - `flow_download_images`: `/edit/` 화면에서 상단 네비게이션 레일 썸네일(`flow-navigation-rail-thumbnail`) 20+장이 딸려오지 않도록 기본으로 현재 메인 이미지(`flow-editor-history-step-image img` 최신 1장)만 다운로드(`includeAll: true`로 전체 지정 가능)하고 `transparentRatio`와 `skipWatermarkRemoval` 옵션 추가.
+  - `flow_configure_settings`: Nano Banana 3 `사고 수준` (`thinkingLevel`: `low`/`medium`/`high`) 라디오 지원 추가.
+- **검증:** `mcp/scripts/check_layer_separation.mjs` 추가 및 `npm test` 6종 전체 통과 + 실행 중인 앱 대상 라이브 검증(`flow_status`, `flow_list_layers`, `flow_download_images` 1장 투명 PNG 91.85% 알파) 통과.

@@ -1,14 +1,15 @@
 {
   "name": "google-flow-custom-mcp",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Antigravity & Claude Code MCP server for Google Flow and Google Flow Custom app",
   "type": "module",
   "main": "index.mjs",
   "scripts": {
     "start": "node index.mjs",
-    "test": "node scripts/check_policy_safety.mjs && node scripts/check_typography_prompt.mjs && node scripts/check_anime_typography_prompt.mjs",
+    "test": "node scripts/check_policy_safety.mjs && node scripts/check_typography_prompt.mjs && node scripts/check_anime_typography_prompt.mjs && node scripts/check_image_defaults.mjs && node scripts/check_video_generation.mjs && node scripts/check_layer_separation.mjs",
     "test:safety": "node scripts/check_policy_safety.mjs",
     "test:typography": "node scripts/check_typography_prompt.mjs",
-    "test:anime": "node scripts/check_anime_typography_prompt.mjs"
+    "test:anime": "node scripts/check_anime_typography_prompt.mjs",
+    "test:layers": "node scripts/check_layer_separation.mjs"
   }
 }
