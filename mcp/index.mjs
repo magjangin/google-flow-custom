@@ -2064,6 +2064,10 @@ async function readSegmentsOnce(ws) {
       const isFindingSegments = /세그먼트 찾는 중|Finding segments|Detecting segments/i.test(bodyText);
       const overlay = document.querySelector('flow-segment-overlay, .overlay-container');
       const stageRect = overlay ? overlay.getBoundingClientRect() : null;
+      const histImg = document.querySelector('flow-editor-history-step-image img');
+      const imageSize = histImg && histImg.naturalWidth > 0
+        ? { width: histImg.naturalWidth, height: histImg.naturalHeight }
+        : (stageRect ? { width: Math.round(stageRect.width), height: Math.round(stageRect.height) } : null);
       const boxes = Array.from(document.querySelectorAll('button.segment-box'));
       const counts = new Map();
       const layers = boxes.map((b, index) => {
@@ -2075,9 +2079,25 @@ async function readSegmentsOnce(ws) {
         const cy = r.y + r.height / 2;
         let centerXRatio = 0.5;
         let centerYRatio = 0.5;
+        let naturalX = Math.round(r.x);
+        let naturalY = Math.round(r.y);
+        let naturalWidth = Math.round(r.width);
+        let naturalHeight = Math.round(r.height);
+        let naturalCenterX = Math.round(cx);
+        let naturalCenterY = Math.round(cy);
         if (stageRect && stageRect.width > 0 && stageRect.height > 0) {
           centerXRatio = +((cx - stageRect.left) / stageRect.width).toFixed(3);
           centerYRatio = +((cy - stageRect.top) / stageRect.height).toFixed(3);
+          if (imageSize) {
+            const sx = imageSize.width / stageRect.width;
+            const sy = imageSize.height / stageRect.height;
+            naturalX = Math.round((r.left - stageRect.left) * sx);
+            naturalY = Math.round((r.top - stageRect.top) * sy);
+            naturalWidth = Math.round(r.width * sx);
+            naturalHeight = Math.round(r.height * sy);
+            naturalCenterX = Math.round((cx - stageRect.left) * sx);
+            naturalCenterY = Math.round((cy - stageRect.top) * sy);
+          }
         }
         const horiz = centerXRatio < 0.36 ? '좌' : (centerXRatio > 0.64 ? '우' : '중앙');
         const vert = centerYRatio < 0.36 ? '상' : (centerYRatio > 0.64 ? '하' : '중');
@@ -2093,6 +2113,12 @@ async function readSegmentsOnce(ws) {
           centerY: Math.round(cy),
           centerXRatio,
           centerYRatio,
+          naturalX,
+          naturalY,
+          naturalWidth,
+          naturalHeight,
+          naturalCenterX,
+          naturalCenterY,
           region: horiz === '중앙' && vert === '중' ? '정중앙' : (horiz === '중앙' ? vert + '단 중앙' : horiz + vert)
         };
       });
@@ -2100,6 +2126,7 @@ async function readSegmentsOnce(ws) {
         url: location.href,
         isEditPage: /\\/edit\\//.test(location.pathname),
         isFindingSegments,
+        imageSize,
         layerCount: layers.length,
         layers
       };
@@ -2159,15 +2186,24 @@ async function handleFlowListLayers(args = {}) {
 }
 
 /**
- * 팝오버나 오버레이 백드롭이 열려 있으면 ESC로 정리한다.
+ * 팝오버나 오버레이 백드롭이 실제로 열려 있을 때만 ESC로 정리한다.
+ * 주의: 아무 오버레이도 없는 /edit/ 화면에서 ESC를 보내면 편집 화면 자체가 닫힐 수 있다.
  */
 async function dismissOverlays(ws) {
-  await sendCdp(ws, "Runtime.evaluate", {
+  const res = await sendCdp(ws, "Runtime.evaluate", {
     expression: `(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    })()`
+      const hasOverlay = !!document.querySelector('.cdk-overlay-pane, .cdk-overlay-backdrop, .segment-edit-popover');
+      if (hasOverlay) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return true;
+      }
+      return false;
+    })()`,
+    returnByValue: true
   });
-  await new Promise(r => setTimeout(r, 180));
+  if (res?.result?.value) {
+    await new Promise(r => setTimeout(r, 200));
+  }
 }
 
 /**
@@ -2635,6 +2671,424 @@ async function handleFlowSeparateLayers(args = {}) {
   };
 }
 
+/**
+ * 목표 좌표(원본 이미지 픽셀, 0~1 정규화 비율, 또는 상대 오프셋)를
+ * 화면상 .transform-box 드래그 델타(screenDx, screenDy)로 변환한다.
+ */
+function computeSegmentDragDelta({
+  boundsRect,
+  tboxRect,
+  naturalSize,
+  targetX,
+  targetY,
+  targetXRatio,
+  targetYRatio,
+  dx,
+  dy,
+  dxRatio,
+  dyRatio,
+  anchor = "center"
+} = {}) {
+  if (!boundsRect || !tboxRect || boundsRect.width <= 0 || boundsRect.height <= 0) {
+    throw new Error("유효한 boundsRect와 tboxRect가 필요합니다.");
+  }
+  const natW = naturalSize?.width > 0 ? naturalSize.width : boundsRect.width;
+  const natH = naturalSize?.height > 0 ? naturalSize.height : boundsRect.height;
+  const scaleX = boundsRect.width / natW;
+  const scaleY = boundsRect.height / natH;
+
+  const isTopLeft = anchor === "top_left";
+  const curRefX = isTopLeft ? tboxRect.left : (tboxRect.left + tboxRect.width / 2);
+  const curRefY = isTopLeft ? tboxRect.top : (tboxRect.top + tboxRect.height / 2);
+
+  let destRefX = curRefX;
+  if (targetXRatio !== undefined && targetXRatio !== null) {
+    destRefX = boundsRect.left + Number(targetXRatio) * boundsRect.width;
+  } else if (targetX !== undefined && targetX !== null) {
+    destRefX = boundsRect.left + Number(targetX) * scaleX;
+  } else if (dxRatio !== undefined && dxRatio !== null) {
+    destRefX = curRefX + Number(dxRatio) * boundsRect.width;
+  } else if (dx !== undefined && dx !== null) {
+    destRefX = curRefX + Number(dx) * scaleX;
+  }
+
+  let destRefY = curRefY;
+  if (targetYRatio !== undefined && targetYRatio !== null) {
+    destRefY = boundsRect.top + Number(targetYRatio) * boundsRect.height;
+  } else if (targetY !== undefined && targetY !== null) {
+    destRefY = boundsRect.top + Number(targetY) * scaleY;
+  } else if (dyRatio !== undefined && dyRatio !== null) {
+    destRefY = curRefY + Number(dyRatio) * boundsRect.height;
+  } else if (dy !== undefined && dy !== null) {
+    destRefY = curRefY + Number(dy) * scaleY;
+  }
+
+  const screenDx = Math.round(destRefX - curRefX);
+  const screenDy = Math.round(destRefY - curRefY);
+
+  const nextCenterX = (tboxRect.left + tboxRect.width / 2) + screenDx;
+  const nextCenterY = (tboxRect.top + tboxRect.height / 2) + screenDy;
+
+  return {
+    screenDx,
+    screenDy,
+    targetNaturalCenterX: Math.round((nextCenterX - boundsRect.left) / scaleX),
+    targetNaturalCenterY: Math.round((nextCenterY - boundsRect.top) / scaleY),
+    targetRatioX: +((nextCenterX - boundsRect.left) / boundsRect.width).toFixed(3),
+    targetRatioY: +((nextCenterY - boundsRect.top) / boundsRect.height).toFixed(3)
+  };
+}
+
+/**
+ * 우하단 코너 핸들 드래그로 비율 유지 리사이즈를 수행하기 위한 델타를 계산한다.
+ */
+function computeCornerScaleDrag({ tboxRect, scale } = {}) {
+  const s = Number(scale);
+  if (!Number.isFinite(s) || s <= 0) {
+    throw new Error(`유효하지 않은 scale 값입니다: ${scale}`);
+  }
+  const clamped = Math.max(0.2, Math.min(3.0, s));
+  return {
+    scale: clamped,
+    screenDx: Math.round(tboxRect.width * (clamped - 1)),
+    screenDy: Math.round(tboxRect.height * (clamped - 1))
+  };
+}
+
+/**
+ * 회전 핸들 원호 드래그의 시작·중간·끝 좌표를 계산한다.
+ */
+function computeRotateDrag({ tboxRect, handleRect, rotateDeg, steps = 12 } = {}) {
+  const deg = Number(rotateDeg);
+  if (!Number.isFinite(deg)) {
+    throw new Error(`유효하지 않은 rotateDeg 값입니다: ${rotateDeg}`);
+  }
+  const cx = tboxRect.left + tboxRect.width / 2;
+  const cy = tboxRect.top + tboxRect.height / 2;
+  const hx = handleRect.left + handleRect.width / 2;
+  const hy = handleRect.top + handleRect.height / 2;
+  const radius = Math.hypot(hx - cx, hy - cy);
+  const startAngle = Math.atan2(hy - cy, hx - cx);
+  const deltaRad = (deg * Math.PI) / 180;
+  const n = Math.max(4, Math.round(steps));
+  const points = [];
+  for (let i = 0; i <= n; i++) {
+    const a = startAngle + (deltaRad * i) / n;
+    points.push({
+      x: Math.round(cx + radius * Math.cos(a)),
+      y: Math.round(cy + radius * Math.sin(a))
+    });
+  }
+  return { rotateDeg: deg, radius: Math.round(radius), points };
+}
+
+/**
+ * CDP 물리 마우스 직선 드래그를 부드럽게 수행한다.
+ */
+async function dispatchSmoothDrag(ws, { startX, startY, endX, endY, steps = 14, stepDelayMs = 18 }) {
+  const sx = Math.round(startX);
+  const sy = Math.round(startY);
+  const ex = Math.round(endX);
+  const ey = Math.round(endY);
+  const n = Math.max(4, Math.round(steps));
+
+  await sendCdp(ws, "Input.dispatchMouseEvent", { type: "mouseMoved", x: sx, y: sy, button: "none", buttons: 0 });
+  await sendCdp(ws, "Input.dispatchMouseEvent", { type: "mousePressed", x: sx, y: sy, button: "left", buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= n; i++) {
+    const nx = Math.round(sx + ((ex - sx) * i) / n);
+    const ny = Math.round(sy + ((ey - sy) * i) / n);
+    await sendCdp(ws, "Input.dispatchMouseEvent", { type: "mouseMoved", x: nx, y: ny, button: "left", buttons: 1 });
+    await new Promise(r => setTimeout(r, stepDelayMs));
+  }
+  await sendCdp(ws, "Input.dispatchMouseEvent", { type: "mouseReleased", x: ex, y: ey, button: "left", buttons: 0, clickCount: 1 });
+}
+
+/**
+ * CDP 물리 마우스 경로(원호 등) 드래그를 수행한다.
+ */
+async function dispatchPathDrag(ws, points, stepDelayMs = 20) {
+  if (!Array.isArray(points) || points.length < 2) return;
+  const first = points[0];
+  const last = points[points.length - 1];
+  await sendCdp(ws, "Input.dispatchMouseEvent", { type: "mouseMoved", x: first.x, y: first.y, button: "none", buttons: 0 });
+  await sendCdp(ws, "Input.dispatchMouseEvent", { type: "mousePressed", x: first.x, y: first.y, button: "left", buttons: 1, clickCount: 1 });
+  for (let i = 1; i < points.length; i++) {
+    await sendCdp(ws, "Input.dispatchMouseEvent", { type: "mouseMoved", x: points[i].x, y: points[i].y, button: "left", buttons: 1 });
+    await new Promise(r => setTimeout(r, stepDelayMs));
+  }
+  await sendCdp(ws, "Input.dispatchMouseEvent", { type: "mouseReleased", x: last.x, y: last.y, button: "left", buttons: 0, clickCount: 1 });
+}
+
+/**
+ * 현재 열려 있는 .transform-box 및 .transformer-bounds, 핸들, 안전한 드래그 시작점을 읽는다.
+ */
+async function readTransformBoxState(ws) {
+  const res = await sendCdp(ws, "Runtime.evaluate", {
+    expression: `(() => {
+      const bounds = document.querySelector('.transformer-bounds');
+      const tbox = document.querySelector('.transform-box');
+      const histImg = document.querySelector('flow-editor-history-step-image img');
+      if (!bounds || !tbox) return null;
+      const bRect = bounds.getBoundingClientRect().toJSON();
+      const tRect = tbox.getBoundingClientRect().toJSON();
+      const candidates = [
+        [tRect.left + tRect.width * 0.5, tRect.top + tRect.height * 0.5],
+        [tRect.left + tRect.width * 0.5, tRect.top + tRect.height * 0.75],
+        [tRect.left + tRect.width * 0.5, tRect.top + tRect.height * 0.25],
+        [tRect.left + tRect.width * 0.3, tRect.top + tRect.height * 0.7],
+        [tRect.left + tRect.width * 0.7, tRect.top + tRect.height * 0.7],
+        [tRect.left + tRect.width * 0.5, tRect.top + tRect.height * 0.85]
+      ];
+      let safeDragPoint = null;
+      for (const [x, y] of candidates) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && (hit === tbox || tbox.contains(hit))) {
+          safeDragPoint = { x: Math.round(x), y: Math.round(y) };
+          break;
+        }
+      }
+      const cornerBR = Array.from(tbox.querySelectorAll('.corner-handle'))
+        .find(h => (h.getAttribute('style') || '').includes('--corner-x: 1') && (h.getAttribute('style') || '').includes('--corner-y: 1'));
+      const rotateHandle = tbox.querySelector('.rotate-handle');
+      return {
+        boundsRect: bRect,
+        tboxRect: tRect,
+        naturalSize: histImg && histImg.naturalWidth > 0
+          ? { width: histImg.naturalWidth, height: histImg.naturalHeight }
+          : { width: Math.round(bRect.width), height: Math.round(bRect.height) },
+        safeDragPoint,
+        cornerBRRect: cornerBR ? cornerBR.getBoundingClientRect().toJSON() : null,
+        rotateHandleRect: rotateHandle ? rotateHandle.getBoundingClientRect().toJSON() : null
+      };
+    })()`,
+    returnByValue: true
+  });
+  return res?.result?.value || null;
+}
+
+/**
+ * [세그먼트 이동·배치 전용] Nano Banana 3 세그먼트(레이어)를 지정한 좌표(원본 픽셀/0~1 비율/상대 오프셋)로
+ * 드래그 이동(및 선택적 크기 조절·회전)한 뒤, 변경사항을 적용해 빈 자리는 자동 인페인팅 복원하고 새 위치에 합성한다.
+ * moves 배열을 전달하면 여러 레이어를 한 번에 이동시켜 '변경사항 N개 적용'으로 일괄 반영할 수 있다.
+ */
+async function handleFlowMoveLayer(args = {}) {
+  const {
+    moves,
+    layerIndex,
+    label,
+    occurrence = 1,
+    targetX,
+    targetY,
+    targetXRatio,
+    targetYRatio,
+    dx,
+    dy,
+    dxRatio,
+    dyRatio,
+    anchor = "center",
+    scale,
+    rotateDeg,
+    applyChanges = true,
+    wait = true,
+    timeoutMs = 90000,
+    download = false,
+    filename,
+    prefix = "Flow_Moved",
+    deleteOriginal = true,
+    skipWatermarkRemoval = false,
+    tileIndex,
+    tileQuery
+  } = args;
+
+  const moveSpecs = Array.isArray(moves) && moves.length > 0
+    ? moves
+    : [{
+      layerIndex,
+      label,
+      occurrence,
+      targetX,
+      targetY,
+      targetXRatio,
+      targetYRatio,
+      dx,
+      dy,
+      dxRatio,
+      dyRatio,
+      anchor,
+      scale,
+      rotateDeg
+    }];
+
+  const ws = await getActiveWs();
+  await ensureEditPage(ws, { tileIndex, tileQuery });
+  const segState = await waitForSegmentsReady(ws, 25000);
+
+  const initialHistRes = await sendCdp(ws, "Runtime.evaluate", {
+    expression: `(document.querySelector('flow-editor-history-step-image img')?.src || '')`,
+    returnByValue: true
+  });
+  const initialHistSrc = initialHistRes?.result?.value || "";
+
+  const moveResults = [];
+
+  for (let i = 0; i < moveSpecs.length; i++) {
+    const spec = moveSpecs[i];
+    const currentSegs = i === 0 ? segState.layers : (await readSegmentsOnce(ws)).layers;
+    const target = selectTargetLayer(currentSegs, {
+      layerIndex: spec.layerIndex,
+      label: spec.label,
+      occurrence: spec.occurrence ?? 1
+    });
+
+    await clickSegmentBoxByIndex(ws, target.index);
+    await new Promise(r => setTimeout(r, 250));
+
+    let tb = await readTransformBoxState(ws);
+    if (!tb || !tb.safeDragPoint) {
+      throw new Error(`세그먼트 [${target.index}] (${target.label})의 .transform-box 드래그 시작점을 찾지 못했습니다.`);
+    }
+
+    const beforeRect = tb.tboxRect;
+    let dragCalc = null;
+    let scaleCalc = null;
+    let rotateCalc = null;
+    let didTransform = false;
+
+    // 1) 좌표 이동 드래그
+    const hasMoveParam = [spec.targetX, spec.targetY, spec.targetXRatio, spec.targetYRatio, spec.dx, spec.dy, spec.dxRatio, spec.dyRatio]
+      .some(v => v !== undefined && v !== null);
+    if (hasMoveParam) {
+      dragCalc = computeSegmentDragDelta({
+        boundsRect: tb.boundsRect,
+        tboxRect: tb.tboxRect,
+        naturalSize: tb.naturalSize,
+        targetX: spec.targetX,
+        targetY: spec.targetY,
+        targetXRatio: spec.targetXRatio,
+        targetYRatio: spec.targetYRatio,
+        dx: spec.dx,
+        dy: spec.dy,
+        dxRatio: spec.dxRatio,
+        dyRatio: spec.dyRatio,
+        anchor: spec.anchor || "center"
+      });
+      if (Math.abs(dragCalc.screenDx) >= 1 || Math.abs(dragCalc.screenDy) >= 1) {
+        await dispatchSmoothDrag(ws, {
+          startX: tb.safeDragPoint.x,
+          startY: tb.safeDragPoint.y,
+          endX: tb.safeDragPoint.x + dragCalc.screenDx,
+          endY: tb.safeDragPoint.y + dragCalc.screenDy
+        });
+        await new Promise(r => setTimeout(r, 300));
+        didTransform = true;
+      }
+    }
+
+    // 2) 선택적 크기 조절 (scale)
+    if (spec.scale !== undefined && spec.scale !== null && Math.abs(Number(spec.scale) - 1) > 0.01) {
+      tb = await readTransformBoxState(ws) || tb;
+      if (tb.cornerBRRect) {
+        scaleCalc = computeCornerScaleDrag({ tboxRect: tb.tboxRect, scale: spec.scale });
+        const hx = Math.round(tb.cornerBRRect.left + tb.cornerBRRect.width / 2);
+        const hy = Math.round(tb.cornerBRRect.top + tb.cornerBRRect.height / 2);
+        await dispatchSmoothDrag(ws, {
+          startX: hx,
+          startY: hy,
+          endX: hx + scaleCalc.screenDx,
+          endY: hy + scaleCalc.screenDy
+        });
+        await new Promise(r => setTimeout(r, 300));
+        didTransform = true;
+      }
+    }
+
+    // 3) 선택적 회전 (rotateDeg)
+    if (spec.rotateDeg !== undefined && spec.rotateDeg !== null && Math.abs(Number(spec.rotateDeg)) > 0.5) {
+      tb = await readTransformBoxState(ws) || tb;
+      if (tb.rotateHandleRect) {
+        rotateCalc = computeRotateDrag({
+          tboxRect: tb.tboxRect,
+          handleRect: tb.rotateHandleRect,
+          rotateDeg: spec.rotateDeg
+        });
+        await dispatchPathDrag(ws, rotateCalc.points);
+        await new Promise(r => setTimeout(r, 300));
+        didTransform = true;
+      }
+    }
+
+    const afterTb = await readTransformBoxState(ws);
+
+    // 4) 드래그 완료 플로팅 바의 '완료'(.cdk-overlay-pane button.done-button) 클릭 → 변경사항 큐 등록
+    let doneClick = null;
+    if (didTransform) {
+      doneClick = await handleFlowClick({ selector: ".cdk-overlay-pane button.done-button" });
+      await new Promise(r => setTimeout(r, 350));
+    }
+
+    moveResults.push({
+      targetLayer: target,
+      didTransform,
+      dragCalc,
+      scaleCalc,
+      rotateCalc: rotateCalc ? { rotateDeg: rotateCalc.rotateDeg, radius: rotateCalc.radius } : null,
+      beforeRect: { x: Math.round(beforeRect.left), y: Math.round(beforeRect.top), width: Math.round(beforeRect.width), height: Math.round(beforeRect.height) },
+      afterRect: afterTb?.tboxRect
+        ? { x: Math.round(afterTb.tboxRect.left), y: Math.round(afterTb.tboxRect.top), width: Math.round(afterTb.tboxRect.width), height: Math.round(afterTb.tboxRect.height) }
+        : null,
+      doneClick
+    });
+  }
+
+  let applyClick = null;
+  let waitResult = null;
+  let downloadResult = null;
+
+  if (applyChanges && moveResults.some(r => r.didTransform)) {
+    await new Promise(r => setTimeout(r, 300));
+    applyClick = await handleFlowClick({ selector: "button.submit-label-button" });
+
+    if (wait) {
+      waitResult = await waitForLayerActionComplete(ws, {
+        initialHistSrc,
+        timeoutMs: Math.min(Math.max(Number(timeoutMs) || 90000, 5000), 180000),
+        expectExtractSnackbar: false
+      });
+
+      if (download && waitResult.completed) {
+        const dlName = filename || `${prefix}_01.png`;
+        const dlRes = await handleFlowDownloadImages({
+          filename: dlName,
+          limit: 1,
+          deleteOriginal,
+          skipWatermarkRemoval
+        });
+        try {
+          downloadResult = JSON.parse(dlRes.content[0].text);
+        } catch {
+          downloadResult = dlRes;
+        }
+      }
+    }
+  }
+
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        status: waitResult?.policyBlocked ? "policy_blocked" : (waitResult?.timedOut ? "timeout" : "success"),
+        message: applyChanges
+          ? `${moveResults.length}개 세그먼트 이동 및 변경사항 적용을 완료했습니다.`
+          : `${moveResults.length}개 세그먼트 이동을 변경사항 큐에 등록했습니다 (미적용 상태).`,
+        moveResults,
+        ...(applyClick ? { applyClick } : {}),
+        ...(waitResult ? { waitResult } : {}),
+        ...(downloadResult ? { downloadResult } : {})
+      }, null, 2)
+    }]
+  };
+}
+
 // ================= MCP Server JSON-RPC Protocol =================
 
 const TOOLS = [
@@ -2932,6 +3386,62 @@ const TOOLS = [
     }
   },
   {
+    name: "flow_move_layer",
+    description: "[세그먼트 좌표 이동·크기조절·회전 전용] Nano Banana 3가 분리한 세그먼트(레이어)를 지정한 좌표(원본 이미지 픽셀 targetX/targetY, 0~1 정규화 비율 targetXRatio/targetYRatio, 또는 상대 이동 dx/dy/dxRatio/dyRatio)로 드래그 이동하고 선택적으로 크기(scale)·회전(rotateDeg) 후 '변경사항 적용'으로 자연스럽게 합성(빈 자리 배경 자동 복원)합니다. moves 배열로 여러 레이어를 한 번에 재배치할 수 있습니다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        layerIndex: { type: "number", description: "flow_list_layers로 조회한 대상 레이어 인덱스 (0부터 시작)" },
+        label: { type: "string", description: "대상 레이어 라벨명 (예: 'Character', 'Bird', 'Logo text'). layerIndex 미지정 시 사용" },
+        occurrence: { type: "number", description: "같은 라벨이 여러 개일 때 몇 번째 항목인지 (1부터 시작, 기본값: 1)" },
+        targetX: { type: "number", description: "이동할 목표 X 좌표 (원본 이미지 픽셀 기준, 예: 320)" },
+        targetY: { type: "number", description: "이동할 목표 Y 좌표 (원본 이미지 픽셀 기준, 예: 380)" },
+        targetXRatio: { type: "number", description: "이동할 목표 X 위치 비율 (0.0=왼쪽 끝 ~ 1.0=오른쪽 끝, 예: 0.25)" },
+        targetYRatio: { type: "number", description: "이동할 목표 Y 위치 비율 (0.0=위쪽 끝 ~ 1.0=아래쪽 끝, 예: 0.5)" },
+        dx: { type: "number", description: "현재 위치 기준 X 상대 이동량 (원본 이미지 픽셀, 음수=왼쪽/양수=오른쪽)" },
+        dy: { type: "number", description: "현재 위치 기준 Y 상대 이동량 (원본 이미지 픽셀, 음수=위/양수=아래)" },
+        dxRatio: { type: "number", description: "현재 위치 기준 X 상대 이동 비율 (-1.0 ~ 1.0)" },
+        dyRatio: { type: "number", description: "현재 위치 기준 Y 상대 이동 비율 (-1.0 ~ 1.0)" },
+        anchor: { type: "string", enum: ["center", "top_left"], description: "targetX/targetY 및 Ratio의 기준점 ('center': 세그먼트 중심(기본값), 'top_left': 좌상단 모서리)" },
+        scale: { type: "number", description: "선택적 크기 배율 (0.2 ~ 3.0, 예: 0.8=축소, 1.25=확대)" },
+        rotateDeg: { type: "number", description: "선택적 회전 각도 (도 단위, 양수=시계방향, 음수=반시계방향)" },
+        moves: {
+          type: "array",
+          description: "여러 세그먼트를 한 번에 각각 지정한 좌표로 이동시킨 뒤 '변경사항 N개 적용'으로 일괄 반영할 때 사용하는 배열",
+          items: {
+            type: "object",
+            properties: {
+              layerIndex: { type: "number" },
+              label: { type: "string" },
+              occurrence: { type: "number" },
+              targetX: { type: "number" },
+              targetY: { type: "number" },
+              targetXRatio: { type: "number" },
+              targetYRatio: { type: "number" },
+              dx: { type: "number" },
+              dy: { type: "number" },
+              dxRatio: { type: "number" },
+              dyRatio: { type: "number" },
+              anchor: { type: "string", enum: ["center", "top_left"] },
+              scale: { type: "number" },
+              rotateDeg: { type: "number" }
+            }
+          }
+        },
+        applyChanges: { type: "boolean", description: "이동 완료 후 하단 '변경사항 N개 적용' 버튼을 클릭해 실제 합성할지 여부 (기본값: true)" },
+        wait: { type: "boolean", description: "적용(생성)이 완료될 때까지 대기할지 여부 (기본값: true)" },
+        timeoutMs: { type: "number", description: "완료 최대 대기 시간(ms, 기본값: 90000)" },
+        download: { type: "boolean", description: "완료 후 결과 이미지를 로컬 Downloads/GoogleFlow_Downloads에 바로 저장할지 여부 (기본값: false)" },
+        filename: { type: "string", description: "download=true일 때 저장할 파일명" },
+        prefix: { type: "string", description: "download=true이고 filename 미지정 시 파일명 접두사 (기본값: Flow_Moved)" },
+        deleteOriginal: { type: "boolean", description: "워터마크 제거 후 원본 삭제 여부 (기본값: true)" },
+        skipWatermarkRemoval: { type: "boolean", description: "워터마크 제거 생략 여부 (기본값: false)" },
+        tileIndex: { type: "number", description: "그리드 화면일 때 먼저 열 타일 인덱스" },
+        tileQuery: { type: "string", description: "그리드 화면일 때 먼저 열 타일 검색어" }
+      }
+    }
+  },
+  {
     name: "flow_generate_video",
     description: "[영상/모션 클립 전용] 이미지-투-비디오·애니메이션 영상 클립 생성 전용 도구입니다. 로컬 이미지 업로드(선택) + 소재 칩 첨부 + 동영상 모드(mode: 'video', 기본 x4, 16:9, 720p, 소재 방식) + 자연스러운 원화 보존 모션 + 한국어 대사 확률(기본 80%) 프롬프트 조립 및 생성을 실행합니다. ※ 유튜브 썸네일·리듬게임 자켓·타이포그래피 정지 이미지 생성에는 사용하지 말고 flow_generate_typography를 사용하세요.",
     inputSchema: {
@@ -3007,7 +3517,7 @@ async function handleRpc(req) {
       },
       serverInfo: {
         name: "google-flow-custom",
-        version: "1.3.0"
+        version: "1.3.1"
       }
     });
     return;
@@ -3045,6 +3555,7 @@ async function handleRpc(req) {
         case "flow_list_layers": res = await handleFlowListLayers(args); break;
         case "flow_edit_layer": res = await handleFlowEditLayer(args); break;
         case "flow_separate_layers": res = await handleFlowSeparateLayers(args); break;
+        case "flow_move_layer": res = await handleFlowMoveLayer(args); break;
         case "flow_generate_video": res = await handleFlowGenerateVideo(args); break;
         case "flow_download_videos": res = await handleFlowDownloadVideos(args); break;
         default:

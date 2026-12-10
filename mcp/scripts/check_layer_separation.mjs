@@ -89,12 +89,65 @@ assert.deepEqual(byIndices.map(l => l.index), [4, 2], "중복 인덱스 제거 �
 const byLabels = planLayerSeparation(sampleLayers, { labels: ["Logo", "Bird"] });
 assert.deepEqual(byLabels.map(l => l.index), [4, 5], "라벨 필터링");
 
-// 5) TOOLS 스키마 및 handleRpc 라우팅 등록 확인
-for (const toolName of ["flow_list_layers", "flow_edit_layer", "flow_separate_layers"]) {
+// 5) computeSegmentDragDelta / computeCornerScaleDrag / computeRotateDrag 검증
+const computeSegmentDragDelta = new Function(`${extractFn("computeSegmentDragDelta")}; return computeSegmentDragDelta;`)();
+const computeCornerScaleDrag = new Function(`${extractFn("computeCornerScaleDrag")}; return computeCornerScaleDrag;`)();
+const computeRotateDrag = new Function(`${extractFn("computeRotateDrag")}; return computeRotateDrag;`)();
+
+const boundsRect = { left: 100, top: 200, width: 1000, height: 500 };
+const tboxRect = { left: 600, top: 300, width: 200, height: 200 }; // 현재 중심: (700, 400) -> 비율 (0.6, 0.4)
+const naturalSize = { width: 2000, height: 1000 }; // scaleX=0.5, scaleY=0.5
+
+// 비율 목표 이동 (0.25, 0.5) -> 화면 목표 중심 (350, 450) -> dx=-350, dy=+50
+const ratioMove = computeSegmentDragDelta({ boundsRect, tboxRect, naturalSize, targetXRatio: 0.25, targetYRatio: 0.5 });
+assert.equal(ratioMove.screenDx, -350);
+assert.equal(ratioMove.screenDy, 50);
+assert.equal(ratioMove.targetNaturalCenterX, 500);
+assert.equal(ratioMove.targetNaturalCenterY, 500);
+
+// 원본 픽셀 목표 이동 (400, 200) -> 화면 목표 중심 (100+200=300, 200+100=300) -> dx=-400, dy=-100
+const pxMove = computeSegmentDragDelta({ boundsRect, tboxRect, naturalSize, targetX: 400, targetY: 200 });
+assert.equal(pxMove.screenDx, -400);
+assert.equal(pxMove.screenDy, -100);
+assert.equal(pxMove.targetNaturalCenterX, 400);
+assert.equal(pxMove.targetNaturalCenterY, 200);
+
+// 상대 오프셋 이동 (dx=-200px, dy=+100px 원본 기준 -> 화면 -100, +50)
+const relMove = computeSegmentDragDelta({ boundsRect, tboxRect, naturalSize, dx: -200, dy: 100 });
+assert.equal(relMove.screenDx, -100);
+assert.equal(relMove.screenDy, 50);
+
+// top_left 앵커 이동
+const tlMove = computeSegmentDragDelta({ boundsRect, tboxRect, naturalSize, targetXRatio: 0.1, targetYRatio: 0.2, anchor: "top_left" });
+assert.equal(tlMove.screenDx, -400); // 100+100=200 vs 600
+assert.equal(tlMove.screenDy, 0);    // 200+100=300 vs 300
+
+// 스케일 드래그 검증
+const scaleUp = computeCornerScaleDrag({ tboxRect, scale: 1.5 });
+assert.equal(scaleUp.screenDx, 100);
+assert.equal(scaleUp.screenDy, 100);
+const scaleClamped = computeCornerScaleDrag({ tboxRect, scale: 10 });
+assert.equal(scaleClamped.scale, 3.0);
+
+// 회전 드래그 검증 (하단 핸들 (700, 520) 기준 시계 90도 -> 좌측 (580, 400))
+const rot90 = computeRotateDrag({
+  tboxRect,
+  handleRect: { left: 693, top: 513, width: 14, height: 14 }, // 중심 (700, 520), r=120
+  rotateDeg: 90,
+  steps: 8
+});
+assert.equal(rot90.points.length, 9);
+assert.equal(rot90.points[0].x, 700);
+assert.equal(rot90.points[0].y, 520);
+assert.equal(rot90.points[8].x, 580);
+assert.equal(rot90.points[8].y, 400);
+
+// 6) TOOLS 스키마 및 handleRpc 라우팅 등록 확인
+for (const toolName of ["flow_list_layers", "flow_edit_layer", "flow_separate_layers", "flow_move_layer"]) {
   assert.ok(src.includes(`name: "${toolName}"`), `TOOLS에 ${toolName} 등록 누락`);
   assert.ok(src.includes(`case "${toolName}":`), `handleRpc에 ${toolName} 분기 누락`);
 }
 assert.ok(src.includes("thinkingLevel"), "flow_configure_settings에 thinkingLevel 누락");
 assert.ok(src.includes("includeAll"), "flow_download_images에 includeAll 누락");
 
-console.log("OK: 모든 레이어 분리·세그먼트 편집 MCP 검증 통과!");
+console.log("OK: 모든 레이어 분리·세그먼트 이동·편집 MCP 검증 통과!");
