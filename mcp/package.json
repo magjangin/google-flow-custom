@@ -1,6 +1,6 @@
 {
   "name": "google-flow-custom-mcp",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Antigravity & Claude Code MCP server for Google Flow and Google Flow Custom app",
   "type": "module",
   "main": "index.mjs",

@@ -120,12 +120,14 @@ dotnet publish "google flow custom/google flow custom.csproj" -c Release -r win-
     - `색상`(`flow-segment-color-picker`): HEX 입력(`input`) + `완료`(`button.done-button`) → 변경사항 큐에 추가 → 하단 `button.submit-label-button`(`변경사항 N개 적용`) 클릭으로 적용.
     - `삭제`: 변경사항 큐에 추가 → `button.submit-label-button` 클릭으로 삭제 + 배경 자동 인페인팅 복원.
     - `수정`(`flow-segment-prompt-box`): `[contenteditable]` 프롬프트 입력 + `생성 시작` 클릭.
-- **신규 MCP 도구 3종 추가:**
-  - `flow_list_layers`: 현재 `/edit/`(또는 그리드에서 지정한 타일 자동 진입)의 자동 감지 세그먼트 목록(`index`, `label`, `occurrence`, 좌표, `region` 힌트) 조회.
+- **신규 MCP 도구 4종 추가 (v1.3.1):**
+  - `flow_list_layers`: 현재 `/edit/`(또는 그리드에서 지정한 타일 자동 진입)의 자동 감지 세그먼트 목록(`index`, `label`, `occurrence`, 화면/원본 이미지 픽셀 좌표 `naturalX`/`naturalY`/`naturalCenterX`/`naturalCenterY`, `imageSize`, `region` 힌트) 조회.
   - `flow_edit_layer`: 단일 레이어에 대해 `extract` / `remove_background` / `edit` / `recolor` / `delete` 원스톱 실행 (`wait`, `openResult`, `download`, `applyChanges` 지원).
   - `flow_separate_layers`: 여러 레이어(`layerIndices` / `labels` / 기본 `excludeBackground: true`)를 순차 추출 → 트루 투명 PNG 저장 → 원본 `/edit/` 복귀 → 선택적 `destinationFolder` 복사.
+  - `flow_move_layer`: 세그먼트(`.transform-box`)를 원본 이미지 픽셀(`targetX`/`targetY`), 0~1 비율(`targetXRatio`/`targetYRatio`), 또는 상대 오프셋(`dx`/`dy`/`dxRatio`/`dyRatio`)으로 CDP 부드러운 드래그 이동하고 선택적 크기 조절(`scale`)·회전(`rotateDeg`) 후 `.cdk-overlay-pane button.done-button`(`완료`) → `button.submit-label-button`(`변경사항 N개 적용`)으로 자연 합성. `moves` 배열로 다중 레이어 일괄 재배치 지원.
+- **실측 주의사항 (Dead End 방지):** 아무 오버레이도 열려 있지 않은 `/edit/` 화면에서 `Escape` 키를 보내면 편집 화면 자체가 닫히므로 `dismissOverlays()`는 `.cdk-overlay-pane, .cdk-overlay-backdrop, .segment-edit-popover`가 실제로 존재할 때만 `Escape`를 전송.
 - **기존 도구 보강:**
   - `flow_status`: `추출 중…`/`배경 삭제 중…`/`세그먼트 찾는 중` 스낵바·텍스트 감지(`detectLayerTaskState`), `isEditPage`, `segmentCount`, `isFindingSegments`, `isLayerExtracting`, `activeSnackbar` 추가.
   - `flow_download_images`: `/edit/` 화면에서 상단 네비게이션 레일 썸네일(`flow-navigation-rail-thumbnail`) 20+장이 딸려오지 않도록 기본으로 현재 메인 이미지(`flow-editor-history-step-image img` 최신 1장)만 다운로드(`includeAll: true`로 전체 지정 가능)하고 `transparentRatio`와 `skipWatermarkRemoval` 옵션 추가.
   - `flow_configure_settings`: Nano Banana 3 `사고 수준` (`thinkingLevel`: `low`/`medium`/`high`) 라디오 지원 추가.
-- **검증:** `mcp/scripts/check_layer_separation.mjs` 추가 및 `npm test` 6종 전체 통과 + 실행 중인 앱 대상 라이브 검증(`flow_status`, `flow_list_layers`, `flow_download_images` 1장 투명 PNG 91.85% 알파) 통과.
+- **검증:** `mcp/scripts/check_layer_separation.mjs` 추가 및 `npm test` 6종 전체 통과 + 실행 중인 앱 대상 라이브 검증(`flow_status`, `flow_list_layers`, `flow_download_images` 1장 투명 PNG 91.85% 알파, `flow_move_layer` `625 -> 424` 오차 0px 드래그 이동 및 `변경사항 1개 적용` 활성화) 통과.
