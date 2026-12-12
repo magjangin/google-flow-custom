@@ -131,3 +131,14 @@ dotnet publish "google flow custom/google flow custom.csproj" -c Release -r win-
   - `flow_download_images`: `/edit/` 화면에서 상단 네비게이션 레일 썸네일(`flow-navigation-rail-thumbnail`) 20+장이 딸려오지 않도록 기본으로 현재 메인 이미지(`flow-editor-history-step-image img` 최신 1장)만 다운로드(`includeAll: true`로 전체 지정 가능)하고 `transparentRatio`와 `skipWatermarkRemoval` 옵션 추가.
   - `flow_configure_settings`: Nano Banana 3 `사고 수준` (`thinkingLevel`: `low`/`medium`/`high`) 라디오 지원 추가.
 - **검증:** `mcp/scripts/check_layer_separation.mjs` 추가 및 `npm test` 6종 전체 통과 + 실행 중인 앱 대상 라이브 검증(`flow_status`, `flow_list_layers`, `flow_download_images` 1장 투명 PNG 91.85% 알파, `flow_move_layer` `625 -> 424` 오차 0px 드래그 이동 및 `변경사항 1개 적용` 활성화) 통과.
+
+---
+
+## 2026-12-10 뮤즈대시 1:1 자켓 & 16:9 타이포그래피 실전 운영 규칙 (`유령열차 (Ghost Train)` 실측)
+- **1:1 무텍스트 자켓 (좌우 잘림 방지):** 16:9 원본을 바로 `1:1`로 생성하면 가로 폭이 좁아지며 캐릭터 특징(테토 양갈래 드릴, 미쿠 트윈테일, 펼친 양손 등)이 잘림.
+  - **해결책:** Python Pillow로 원본 16:9(`1280×720`)를 좌우 1픽셀도 자르지 않고 `1280×1280` 1:1 정중앙에 배치(상하 `#121212` 어두운 여백)한 레터박스 가이드 이미지를 먼저 생성 → `crop_square` + `x4`로 **상하 여백만 아웃페인팅** (`do NOT draw feet or shoes`, 자연스러운 허벅지/반신 비율 유지). 텍스트 없는 1:1 버전은 뮤즈대시 인게임 자켓용으로 별도 보존.
+- **16:9 타이포그래피 (이전 생성물 오염 방지):** 같은 프로젝트 안에 1:1 실패본이 남아 있으면 `flow_generate_typography` 실행 시 이전 배경이 섞여 원본 캐릭터가 훼손될 수 있음.
+  - **해결책:** **반드시 깨끗한 새 프로젝트**를 열어 원본 16:9 이미지 단 1장만 단독 업로드한 뒤 영어(`language: "en"`) / 한글(`language: "ko"`) 타이포그래피를 별도 생성.
+- **UI 조작 주의 (Dead Ends):**
+  - 소재 피커가 열린 상태에서는 `[aria-label="프롬프트 상자에 소재 추가"]`(`close`)가 `[aria-label="생성 시작"]` 클릭을 방해할 수 있으므로 피커를 닫은 뒤 생성 시작 클릭.
+  - 생성 진행률 확인 시 `bodyTextSnippet`의 `image \d+%` 유무를 확인하고, 다운로드 후 반드시 `read_file`로 캐릭터 양갈래/얼굴 보존 및 철자(특히 한글) 육안 검수.
