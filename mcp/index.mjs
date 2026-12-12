@@ -49,17 +49,35 @@ function runWatermarkRemover(targetPath, isDir = false, deleteOriginal = true, o
     // PYTHONUTF8: 파이프 출력이 cp949로 나가면 한글 파일명이 깨지거나 UnicodeEncodeError로 죽는다.
     const py = spawn("python", pyArgs, {
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
       env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" }
     });
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    const timeoutMs = 120000;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { py.kill(); } catch {}
+      reject(new Error(`워터마크 제거 스크립트 시간 초과 (${timeoutMs / 1000}초)`));
+    }, timeoutMs);
+
     py.stdout.setEncoding("utf8");
     py.stderr.setEncoding("utf8");
     py.stdout.on("data", chunk => stdout += chunk);
     py.stderr.on("data", chunk => stderr += chunk);
     // python이 PATH에 없으면 'error' 이벤트가 나는데, 리스너가 없으면 MCP 프로세스 전체가 죽는다.
-    py.on("error", err => reject(new Error(`python 실행 실패: ${err.message} (PATH에 python과 opencv-python, numpy 필요)`)));
+    py.on("error", err => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(`python 실행 실패: ${err.message} (PATH에 python과 opencv-python, numpy 필요)`));
+    });
     py.on("close", code => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       if (code !== 0) {
         reject(new Error(`워터마크 제거 스크립트 실행 실패 (코드 ${code}): ${stderr}`));
       } else {
