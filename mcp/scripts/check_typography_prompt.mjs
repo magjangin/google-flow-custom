@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { sanitizePolicyTerms } from "../safety.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const src = readFileSync(join(here, "..", "index.mjs"), "utf8");
+const src = readFileSync(join(here, "..", "tools", "typography.mjs"), "utf8");
 const start = src.indexOf("async function handleFlowGenerateTypography");
 if (start < 0) throw new Error("handleFlowGenerateTypography를 찾지 못했습니다.");
 let depth = 0;

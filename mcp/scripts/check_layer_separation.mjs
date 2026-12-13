@@ -6,7 +6,16 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const src = readFileSync(join(here, "..", "index.mjs"), "utf8");
+const src = [
+  readFileSync(join(here, "..", "index.mjs"), "utf8"),
+  readFileSync(join(here, "..", "lib", "cdp.mjs"), "utf8"),
+  readFileSync(join(here, "..", "tools", "schemas.mjs"), "utf8"),
+  readFileSync(join(here, "..", "tools", "layers_core.mjs"), "utf8"),
+  readFileSync(join(here, "..", "tools", "layers_edit.mjs"), "utf8"),
+  readFileSync(join(here, "..", "tools", "layers_transform.mjs"), "utf8"),
+  readFileSync(join(here, "..", "tools", "settings.mjs"), "utf8"),
+  readFileSync(join(here, "..", "tools", "downloads.mjs"), "utf8")
+].join("\n");
 
 function extractFn(name) {
   const sig = `function ${name}`;
