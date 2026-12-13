@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 import { sanitizePolicyTerms } from "../safety.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const src = readFileSync(join(here, "..", "index.mjs"), "utf8");
+const src = [
+  readFileSync(join(here, "..", "tools", "media_gen.mjs"), "utf8"),
+  readFileSync(join(here, "..", "tools", "typography.mjs"), "utf8")
+].join("\n");
 
 function extractFn(name) {
   const sig = `function ${name}`;
