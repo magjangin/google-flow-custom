@@ -127,7 +127,7 @@ function listChunks(pngBuf) {
 // 5. handleFlowGenerateTypography integration (default color, bleeding wording, title/subtitle preservation)
 {
   const here = dirname(fileURLToPath(import.meta.url));
-  const src = readFileSync(join(here, "..", "index.mjs"), "utf8");
+  const src = readFileSync(join(here, "..", "tools", "typography.mjs"), "utf8");
   const start = src.indexOf("async function handleFlowGenerateTypography");
   let depth = 0;
   let i = src.indexOf("{", src.indexOf(")", start));
