@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { sanitizePolicyTerms } from "../safety.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const src = readFileSync(join(here, "..", "index.mjs"), "utf8");
+const src = readFileSync(join(here, "..", "tools", "media_gen.mjs"), "utf8");
 const poolStart = src.indexOf("const DEFAULT_KOREAN_DIALOGUE_POOL");
 const fnStart = src.indexOf("function buildVideoPrompt");
 if (poolStart < 0 || fnStart < 0) throw new Error("buildVideoPrompt를 찾지 못했습니다.");
@@ -18,7 +18,7 @@ for (; i < src.length; i++) {
   if (src[i] === "{") depth++;
   else if (src[i] === "}" && --depth === 0) break;
 }
-const snippet = src.slice(poolStart, i + 1);
+const snippet = src.slice(poolStart, i + 1).replace(/^export\s+/gm, "");
 const buildVideoPrompt = new Function("sanitizePolicyTerms", `${snippet}; return buildVideoPrompt;`)(sanitizePolicyTerms);
 
 // 1. 확률 0.8 경계 테스트 (roll < 0.8 -> 대사 포함, roll >= 0.8 -> 대사 미포함)

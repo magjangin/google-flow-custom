@@ -1,0 +1,229 @@
+import { spawn } from "node:child_process";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join, dirname, basename } from "node:path";
+import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
+
+export const DEFAULT_PORT = 9334;
+// 저장소 위치를 하드코딩하지 않고 이 파일 위치(mcp/)에서 계산한다.
+// (예전 하드코딩 경로 "...\\bin\Debug\\..."는 JS에서 "\D"가 "D"로 풀려 Debug 빌드를 영영 못 찾았다)
+export const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+export const DEFAULT_EXE_PATHS = [
+  join(REPO_ROOT, "publish", "win-x64", "google flow custom.exe"),
+  join(REPO_ROOT, "google flow custom", "bin", "Release", "net10.0", "google flow custom.exe"),
+  join(REPO_ROOT, "google flow custom", "bin", "Debug", "net10.0", "google flow custom.exe")
+];
+export const DOWNLOADS_DIR = join(homedir(), "Downloads", "GoogleFlow_Downloads");
+export const WATERMARK_SCRIPT_PATH = join(REPO_ROOT, "google flow custom", "Scripts", "remove_watermark.py");
+
+/**
+ * remove_watermark.py 실행. targetPath는 파일 경로, 폴더 경로, 또는 파일 경로 배열(한 번의 python 실행으로 일괄 처리).
+ * python + OpenCV 기동이 1초 가까이 걸리므로 여러 장은 배열로 넘겨 프로세스를 한 번만 띄운다.
+ */
+export function runWatermarkRemover(targetPath, isDir = false, deleteOriginal = true, outputPath = null) {
+  return new Promise((resolve, reject) => {
+    const pyArgs = [WATERMARK_SCRIPT_PATH];
+    if (Array.isArray(targetPath)) {
+      pyArgs.push("--files", ...targetPath);
+    } else if (isDir) {
+      pyArgs.push("--dir", targetPath);
+    } else {
+      pyArgs.push("--file", targetPath);
+      if (outputPath) {
+        pyArgs.push("--out", outputPath);
+      }
+    }
+    if (deleteOriginal) {
+      pyArgs.push("--delete-original");
+    }
+
+    // PYTHONUTF8: 파이프 출력이 cp949로 나가면 한글 파일명이 깨지거나 UnicodeEncodeError로 죽는다.
+    const py = spawn("python", pyArgs, {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" }
+    });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const timeoutMs = 120000;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { py.kill(); } catch {}
+      reject(new Error(`워터마크 제거 스크립트 시간 초과 (${timeoutMs / 1000}초)`));
+    }, timeoutMs);
+
+    py.stdout.setEncoding("utf8");
+    py.stderr.setEncoding("utf8");
+    py.stdout.on("data", chunk => stdout += chunk);
+    py.stderr.on("data", chunk => stderr += chunk);
+    // python이 PATH에 없으면 'error' 이벤트가 나는데, 리스너가 없으면 MCP 프로세스 전체가 죽는다.
+    py.on("error", err => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(`python 실행 실패: ${err.message} (PATH에 python과 opencv-python, numpy 필요)`));
+    });
+    py.on("close", code => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code !== 0) {
+        reject(new Error(`워터마크 제거 스크립트 실행 실패 (코드 ${code}): ${stderr}`));
+      } else {
+        try {
+          resolve(JSON.parse(stdout));
+        } catch {
+          resolve({ raw: stdout });
+        }
+      }
+    });
+  });
+}
+
+let activeWs = null;
+let activePort = DEFAULT_PORT;
+let nextReqId = 1;
+export const uploadedAssetAliases = new Map();
+
+export async function getPages(port = DEFAULT_PORT) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(1500) });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function ensureAppRunning(port = DEFAULT_PORT) {
+  activePort = port;
+  let pages = await getPages(port);
+  if (pages && pages.length > 0) return { port, pages };
+
+  let exePath = DEFAULT_EXE_PATHS.find(p => existsSync(p));
+  if (!exePath) {
+    throw new Error("google flow custom.exe 실행 파일을 찾을 수 없습니다.");
+  }
+
+  let spawnError = null;
+  const child = spawn(exePath, [], {
+    detached: true,
+    stdio: "ignore",
+    env: {
+      ...process.env,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`
+    }
+  });
+  child.on("error", err => { spawnError = err; }); // 리스너가 없으면 실행 실패 시 MCP 프로세스가 죽는다
+  child.unref();
+
+  // 최대 15초 대기 (짧게 자주 확인해 준비되는 즉시 반환)
+  const start = Date.now();
+  while (Date.now() - start < 15000) {
+    await new Promise(r => setTimeout(r, 400));
+    if (spawnError) throw new Error(`앱 실행 실패: ${spawnError.message}`);
+    pages = await getPages(port);
+    if (pages && pages.length > 0) {
+      return { port, pages };
+    }
+  }
+
+  throw new Error(
+    `Google Flow Custom 앱을 시작했으나 CDP 포트(${port}) 응답을 받지 못했습니다. ` +
+    "이미 수동으로 실행 중인 Google Flow Custom 창이 있다면 먼저 닫고 다시 flow_launch를 호출해 주세요."
+  );
+}
+
+export async function getActiveWs(port = activePort) {
+  if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+    return activeWs;
+  }
+
+  const pages = await getPages(port);
+  if (!pages || pages.length === 0) {
+    throw new Error("실행 중인 Flow 페이지를 찾을 수 없습니다. flow_launch를 먼저 호출해주세요.");
+  }
+
+  // flow.google.com 페이지 우선, 없으면 첫 번째 page 타입
+  let target = pages.find(p => p.url && p.url.includes("flow.google.com") && p.webSocketDebuggerUrl);
+  if (!target) {
+    target = pages.find(p => p.type === "page" && p.webSocketDebuggerUrl);
+  }
+  if (!target) target = pages[0];
+
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("CDP WebSocket 연결 시간 초과")), 5000);
+    ws.onopen = () => { clearTimeout(timer); resolve(); };
+    ws.onerror = () => { clearTimeout(timer); reject(new Error("CDP WebSocket 연결 실패")); };
+  });
+  // 앱을 껐다 켜면 예전 소켓이 닫힌다. 닫힌 소켓을 붙잡고 있지 않도록 비운다.
+  ws.onclose = () => { if (activeWs === ws) activeWs = null; };
+
+  activeWs = ws;
+  return ws;
+}
+
+export function sendCdp(ws, method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = nextReqId++;
+    const timer = setTimeout(() => {
+      ws.removeEventListener("message", handler);
+      reject(new Error(`CDP 요청 시간 초과: ${method}`));
+    }, 20000);
+
+    const handler = (event) => {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.id === id) {
+          clearTimeout(timer);
+          ws.removeEventListener("message", handler);
+          if (msg.error) {
+            reject(new Error(`CDP 오류 (${method}): ${JSON.stringify(msg.error)}`));
+          } else {
+            resolve(msg.result);
+          }
+        }
+      } catch (err) {
+        // ignore parse error
+      }
+    };
+
+    ws.addEventListener("message", handler);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+
+/**
+ * Google Flow 페이지 텍스트/스낵바에서 레이어 분리·추출·세그먼트 분석 진행 상태를 판별한다.
+ */
+export function detectLayerTaskState(bodyText = "", snackbarText = "") {
+  const combined = `${snackbarText || ""}\n${bodyText || ""}`;
+  const isFindingSegments = /세그먼트 찾는 중|Finding segments|Detecting segments/i.test(combined);
+  const isExtracting = /추출 중|배경 삭제 중|적용 중|Extracting|Removing background|Applying changes/i.test(snackbarText || "")
+    || /추출 중…|배경 삭제 중…|Extracting…|Removing background…/i.test(bodyText || "");
+  const isExtractedDone = /추출됨|Extracted|이미지 보기|View image/i.test(snackbarText || "");
+  return {
+    isFindingSegments,
+    isExtracting,
+    isExtractedDone
+  };
+}
+
+export function listFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter(e => e.isFile())
+    .map(e => {
+      const fullPath = join(dir, e.name);
+      const stat = statSync(fullPath);
+      return { name: e.name, path: fullPath, mtime: stat.mtimeMs, size: stat.size };
+    })
+    .sort((a, b) => b.mtime - a.mtime);
+}
+
+/** 에이전트가 준 파일명에서 경로 부분을 떼어 다운로드 폴더 밖으로 나가지 못하게 한다 */
+export function safeFileName(name) {
+  return basename(String(name)).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+}
