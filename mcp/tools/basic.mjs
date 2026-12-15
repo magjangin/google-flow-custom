@@ -58,11 +58,26 @@ export async function handleFlowStatus(args) {
           .join(' | ');
         const segmentCount = document.querySelectorAll('button.segment-box').length;
         const isEditPage = /\\/edit\\//.test(location.pathname);
+        const isHomePage = location.hostname === 'flow.google.com' && (location.pathname === '/' || location.pathname === '');
+        const selectedTab = isHomePage ? document.querySelector('button[role="tab"][aria-selected="true"]') : null;
+        let activeHomeTab = null;
+        if (selectedTab) {
+          const tabId = selectedTab.id || '';
+          const tabCtrl = selectedTab.getAttribute('aria-controls') || '';
+          const tabText = selectedTab.innerText || '';
+          if (tabId.endsWith('-tab-projects') || tabCtrl.endsWith('-panel-projects') || /프로젝트|Projects/i.test(tabText)) {
+            activeHomeTab = 'projects';
+          } else if (tabId.endsWith('-tab-quick-flows') || tabCtrl.endsWith('-panel-quick-flows') || /빠른 흐름|Quick Flows/i.test(tabText)) {
+            activeHomeTab = 'quick_flows';
+          }
+        }
         return {
           url: location.href,
           title: document.title,
           isLoginNeeded: location.hostname === 'accounts.google.com',
           isFlow: location.hostname === 'flow.google.com',
+          isHomePage,
+          activeHomeTab,
           isEditPage,
           segmentCount,
           activeSnackbar: snackbarText || null,
@@ -112,14 +127,86 @@ export async function handleFlowStatus(args) {
   };
 }
 
+export function isFlowHomeUrl(url) {
+  if (!url || typeof url !== "string") return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname === "flow.google.com" && (parsed.pathname === "/" || parsed.pathname === "");
+  } catch {
+    return false;
+  }
+}
+
+export function shouldAutoSwitchProjectsTab(selector) {
+  if (!selector || typeof selector !== "string") return false;
+  // 빠른 흐름 탭 자체를 누르려는 경우는 제외
+  if (/빠른\s*흐름|quick[-\s]*flows?/i.test(selector)) return false;
+  return true;
+}
+
+export async function ensureProjectsTab(ws, { timeoutMs = 4000 } = {}) {
+  const safeTimeout = Math.min(Math.max(Number(timeoutMs) || 4000, 500), 10000);
+  const evalRes = await sendCdp(ws, "Runtime.evaluate", {
+    expression: `(async () => {
+      const deadline = Date.now() + ${safeTimeout};
+      const isHome = () => location.hostname === 'flow.google.com' && (location.pathname === '/' || location.pathname === '');
+      const findProjectsTab = () => {
+        const byAttr = document.querySelector('button[role="tab"][id$="-tab-projects"], button[role="tab"][aria-controls$="-panel-projects"]');
+        if (byAttr) return byAttr;
+        return Array.from(document.querySelectorAll('button[role="tab"]')).find(el => /프로젝트|Projects/i.test(el.innerText || '')) || null;
+      };
+
+      while (Date.now() < deadline) {
+        if (!isHome()) return { isHome: false, switched: false, activeTab: null, hasNewProjectButton: false };
+        const projTab = findProjectsTab();
+        if (projTab) {
+          const alreadySelected = projTab.getAttribute('aria-selected') === 'true';
+          if (!alreadySelected) {
+            projTab.click();
+            const waitUntil = Math.min(Date.now() + 2000, deadline);
+            while (Date.now() < waitUntil) {
+              if (projTab.getAttribute('aria-selected') === 'true' && document.querySelector('.projects-grid-new-project-button')) break;
+              await new Promise(r => setTimeout(r, 150));
+            }
+          }
+          return {
+            isHome: true,
+            switched: !alreadySelected && projTab.getAttribute('aria-selected') === 'true',
+            activeTab: projTab.getAttribute('aria-selected') === 'true' ? 'projects' : 'quick_flows',
+            hasNewProjectButton: !!document.querySelector('.projects-grid-new-project-button')
+          };
+        }
+        await new Promise(r => setTimeout(r, 200));
+      }
+      return { isHome: isHome(), switched: false, activeTab: null, hasNewProjectButton: !!document.querySelector('.projects-grid-new-project-button') };
+    })()`,
+    returnByValue: true,
+    awaitPromise: true
+  });
+  return evalRes?.result?.value || { isHome: false, switched: false, activeTab: null, hasNewProjectButton: false };
+}
+
 export async function handleFlowNavigate(args) {
   const url = args?.url || "https://flow.google.com/";
+  const openProjectsTab = args?.openProjectsTab !== false;
   const ws = await getActiveWs();
   await sendCdp(ws, "Page.navigate", { url });
+
+  let tabResult = null;
+  if (openProjectsTab && isFlowHomeUrl(url)) {
+    await new Promise(r => setTimeout(r, 800));
+    tabResult = await ensureProjectsTab(ws, { timeoutMs: 5000 });
+  }
+
   return {
     content: [{
       type: "text",
-      text: `페이지를 ${url} 로 이동했습니다.`
+      text: tabResult
+        ? JSON.stringify({
+            message: `페이지를 ${url} 로 이동했습니다.`,
+            projectsTab: tabResult
+          }, null, 2)
+        : `페이지를 ${url} 로 이동했습니다.`
     }]
   };
 }
@@ -171,17 +258,29 @@ export async function handleFlowClick(args) {
     };
   })()`;
 
-  const locateRes = await sendCdp(ws, "Runtime.evaluate", {
+  let locateRes = await sendCdp(ws, "Runtime.evaluate", {
     expression: locateScript,
     returnByValue: true
   });
 
-  const targetInfo = locateRes?.result?.value;
+  let targetInfo = locateRes?.result?.value;
+  let switchedProjectsTab = false;
+  if (!targetInfo && shouldAutoSwitchProjectsTab(selector)) {
+    const tabRes = await ensureProjectsTab(ws, { timeoutMs: 2500 });
+    if (tabRes?.switched) {
+      switchedProjectsTab = true;
+      locateRes = await sendCdp(ws, "Runtime.evaluate", {
+        expression: locateScript,
+        returnByValue: true
+      });
+      targetInfo = locateRes?.result?.value;
+    }
+  }
   if (!targetInfo) {
     return {
       content: [{
         type: "text",
-        text: JSON.stringify({ success: false, error: '요소를 찾을 수 없습니다: ' + selector }, null, 2)
+        text: JSON.stringify({ success: false, switchedProjectsTab, error: '요소를 찾을 수 없습니다: ' + selector }, null, 2)
       }]
     };
   }
@@ -216,7 +315,7 @@ export async function handleFlowClick(args) {
   return {
     content: [{
       type: "text",
-      text: JSON.stringify({ success: true, method, ...targetInfo }, null, 2)
+      text: JSON.stringify({ success: true, method, ...(switchedProjectsTab ? { switchedProjectsTab: true } : {}), ...targetInfo }, null, 2)
     }]
   };
 }

@@ -25,11 +25,12 @@ export const TOOLS = [
   },
   {
     name: "flow_navigate",
-    description: "Google Flow 창 내에서 지정된 URL로 이동합니다.",
+    description: "Google Flow 창 내에서 지정된 URL로 이동합니다. Flow 홈(https://flow.google.com/)으로 이동 시 기본으로 '프로젝트' 탭으로 자동 전환합니다.",
     inputSchema: {
       type: "object",
       properties: {
-        url: { type: "string", description: "이동할 URL (기본값: https://flow.google.com/)" }
+        url: { type: "string", description: "이동할 URL (기본값: https://flow.google.com/)" },
+        openProjectsTab: { type: "boolean", description: "Flow 홈 이동 시 '프로젝트' 탭으로 자동 전환할지 여부 (기본값: true)" }
       }
     }
   },
@@ -46,7 +47,7 @@ export const TOOLS = [
   },
   {
     name: "flow_click",
-    description: "Flow 페이지의 특정 버튼이나 요소를 클릭합니다. CSS 선택자 또는 텍스트로 지정 가능합니다.",
+    description: "Flow 페이지의 특정 버튼이나 요소를 클릭합니다. CSS 선택자 또는 텍스트로 지정 가능합니다. 홈 화면에서 '새 프로젝트' 등 프로젝트 탭 요소를 찾을 때 현재 '빠른 흐름' 탭이라면 자동으로 '프로젝트' 탭으로 전환 후 클릭합니다.",
     inputSchema: {
       type: "object",
       properties: {

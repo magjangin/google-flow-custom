@@ -6,7 +6,8 @@
   "main": "index.mjs",
   "scripts": {
     "start": "node index.mjs",
-    "test": "node scripts/check_policy_safety.mjs && node scripts/check_typography_prompt.mjs && node scripts/check_anime_typography_prompt.mjs && node scripts/check_image_defaults.mjs && node scripts/check_video_generation.mjs && node scripts/check_layer_separation.mjs",
+    "test": "node scripts/check_policy_safety.mjs && node scripts/check_typography_prompt.mjs && node scripts/check_anime_typography_prompt.mjs && node scripts/check_image_defaults.mjs && node scripts/check_video_generation.mjs && node scripts/check_layer_separation.mjs && node scripts/check_home_projects_tab.mjs",
+    "test:home": "node scripts/check_home_projects_tab.mjs",
     "test:safety": "node scripts/check_policy_safety.mjs",
     "test:typography": "node scripts/check_typography_prompt.mjs",
     "test:anime": "node scripts/check_anime_typography_prompt.mjs",
