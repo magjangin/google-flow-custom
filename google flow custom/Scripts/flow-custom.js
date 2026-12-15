@@ -30,6 +30,66 @@
         target.appendChild(style);
     }
 
-    injectStyle();
-    new MutationObserver(injectStyle).observe(document, { childList: true, subtree: true });
+    let wasOnHome = false;
+    let handledCurrentHomeVisit = false;
+    let userPickedHomeTab = false;
+
+    function isHomePath() {
+        const p = location.pathname || '/';
+        return p === '/' || p === '';
+    }
+
+    function findProjectsTab() {
+        const byAttr = document.querySelector(
+            'button[role="tab"][id$="-tab-projects"], button[role="tab"][aria-controls$="-panel-projects"]'
+        );
+        if (byAttr) return byAttr;
+        const tabs = document.querySelectorAll('button[role="tab"]');
+        for (const tab of tabs) {
+            if (/프로젝트|Projects/i.test(tab.innerText || '')) return tab;
+        }
+        return null;
+    }
+
+    // 사용자가 직접 홈 탭(빠른 흐름/프로젝트)을 클릭하면 해당 홈 체류 동안은 자동 전환을 멈춘다.
+    document.addEventListener('click', (e) => {
+        if (!e.isTrusted) return;
+        const tab = e.target && e.target.closest ? e.target.closest('button[role="tab"]') : null;
+        if (tab && isHomePath()) {
+            userPickedHomeTab = true;
+            handledCurrentHomeVisit = true;
+        }
+    }, true);
+
+    function autoSwitchToProjectsTab() {
+        const onHome = isHomePath();
+        if (!onHome) {
+            wasOnHome = false;
+            handledCurrentHomeVisit = false;
+            userPickedHomeTab = false;
+            return;
+        }
+        if (!wasOnHome) {
+            wasOnHome = true;
+            handledCurrentHomeVisit = false;
+            userPickedHomeTab = false;
+        }
+        if (handledCurrentHomeVisit || userPickedHomeTab) return;
+
+        const projTab = findProjectsTab();
+        if (!projTab) return;
+
+        handledCurrentHomeVisit = true;
+        if (projTab.getAttribute('aria-selected') !== 'true') {
+            projTab.click();
+        }
+    }
+
+    function onDomUpdate() {
+        injectStyle();
+        autoSwitchToProjectsTab();
+    }
+
+    onDomUpdate();
+    new MutationObserver(onDomUpdate).observe(document, { childList: true, subtree: true });
 })();

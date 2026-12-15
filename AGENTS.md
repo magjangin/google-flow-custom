@@ -142,3 +142,14 @@ dotnet publish "google flow custom/google flow custom.csproj" -c Release -r win-
 - **UI 조작 주의 (Dead Ends):**
   - 소재 피커가 열린 상태에서는 `[aria-label="프롬프트 상자에 소재 추가"]`(`close`)가 `[aria-label="생성 시작"]` 클릭을 방해할 수 있으므로 피커를 닫은 뒤 생성 시작 클릭.
   - 생성 진행률 확인 시 `bodyTextSnippet`의 `image \d+%` 유무를 확인하고, 다운로드 후 반드시 `read_file`로 캐릭터 양갈래/얼굴 보존 및 철자(특히 한글) 육안 검수.
+
+---
+
+## 2026-12-15 홈 화면 개편 대응 — `프로젝트` 탭 자동 전환 (`Scripts/flow-custom.js`, `mcp/tools/basic.mjs`)
+- **배경:** Google Flow 홈(`https://flow.google.com/`) 개편으로 기본 진입 탭이 `빠른 흐름`(`#flow-home-page-*-tab-quick-flows`)으로 바뀌고 `+ 새 프로젝트`(`button.projects-grid-new-project-button`)가 `프로젝트` 탭(`#flow-home-page-*-tab-projects`) 안으로 이동함.
+- **웹뷰 앱 자동 전환 (`Scripts/flow-custom.js`):** 홈 경로(`/`) 최초 진입 시 `button[role="tab"][id$="-tab-projects"]` / `[aria-controls$="-panel-projects"]`를 1회 자동 클릭해 `프로젝트` 탭으로 전환. 사용자가 수동(`e.isTrusted`)으로 탭을 클릭한 뒤에는 해당 홈 체류 중 재전환하지 않으며, 다른 경로에서 홈으로 복귀 시 다시 1회 적용.
+- **MCP 자동 전환 (`mcp/tools/basic.mjs`, `mcp/tools/schemas.mjs`):**
+  - `flow_navigate`: Flow 홈 이동 시 `openProjectsTab: true`(기본값)로 `ensureProjectsTab()` 실행.
+  - `flow_click`: 대상 요소를 못 찾았고 `빠른 흐름` 탭 자체가 아니라면 `ensureProjectsTab()`로 `프로젝트` 탭 전환 후 1회 재탐색(`switchedProjectsTab: true` 반환).
+  - `flow_status`: `isHomePage`, `activeHomeTab`(`"projects"` | `"quick_flows"` | `null`) 필드 추가.
+- **검증:** `mcp/scripts/check_home_projects_tab.mjs` 추가 및 `npm test` 7종 전체 통과 + `dotnet build`/`dotnet publish` 후 실기 라이브 검증 통과.
