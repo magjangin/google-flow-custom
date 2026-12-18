@@ -367,9 +367,12 @@ export async function clickSegmentBoxByIndex(ws, index) {
       button: "left",
       clickCount: 1
     });
+    await sendCdp(ws, "Runtime.evaluate", {
+      expression: `delete window.__flowSegmentTarget;`
+    });
   } else {
     await sendCdp(ws, "Runtime.evaluate", {
-      expression: `(() => { if (window.__flowSegmentTarget) window.__flowSegmentTarget.click(); })()`
+      expression: `(() => { const el = window.__flowSegmentTarget; delete window.__flowSegmentTarget; if (el) el.click(); })()`
     });
   }
 

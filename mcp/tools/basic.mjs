@@ -308,7 +308,12 @@ export async function handleFlowClick(args) {
   } else {
     // 3. 좌표가 다른 요소(오버레이 등)에 가려졌거나 화면 밖이면 JS 클릭만 보낸다.
     await sendCdp(ws, "Runtime.evaluate", {
-      expression: `(() => { const el = window.__flowClickTarget; if (el) el.click(); })()`
+      expression: `(() => { const el = window.__flowClickTarget; delete window.__flowClickTarget; if (el) el.click(); })()`
+    });
+  }
+  if (method === "mouse") {
+    await sendCdp(ws, "Runtime.evaluate", {
+      expression: `delete window.__flowClickTarget;`
     });
   }
 
@@ -368,7 +373,7 @@ export async function handleFlowType(args) {
 
   if (submit) {
     await new Promise(r => setTimeout(r, 200));
-    await handleFlowClick({ selector: '[aria-label="생성 시작"]' });
+    await handleFlowClick({ selector: '[aria-label="생성 시작"], button[aria-label*="Generate"], button[aria-label*="Start generating"]' });
   }
 
   const payload = res?.result?.value || res;

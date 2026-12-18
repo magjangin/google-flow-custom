@@ -14,7 +14,7 @@
   <img src="docs/badges/avalonia.svg" alt="Avalonia UI 12.2.1" />
   <img src="docs/badges/webview2.svg" alt="WebView2" />
   <img src="docs/badges/platform.svg" alt="Platform Windows x64" />
-  <img src="docs/badges/version.svg" alt="Version 1.2.0" />
+  <img src="docs/badges/version.svg" alt="Version 1.3.2" />
 </p>
 
 ---
@@ -49,10 +49,14 @@
   - `flow_upload_media`: Image-to-Image 합성을 위한 로컬 소재 DataTransfer 일괄 업로드
   - `flow_navigate`: Flow 창 안에서 URL 이동 (프로젝트 열기 등)
   - `flow_eval`: Flow 페이지 콘텍스트에서 JavaScript 실행 (DOM 조사·세부 조작)
-  - `flow_generate_typography`: 유튜브 썸네일 & 리듬게임 커스텀 차트 전용 2단 와이드 네온 타이포그래피 자동 생성 (하단/상단 **가운데** 배치, 캐릭터 몸과는 겹쳐도 되지만 **얼굴은 절대 가리지 않음**)
+  - `flow_generate_typography`: 유튜브 썸네일 & 리듬게임 커스텀 차트 전용 2단 와이드 네온/애니 로고 타이포그래피 자동 생성 (한글·일본어·영문 보호, `FACE_RULE`)
+  - `flow_generate_image`: 이미지 합성 / 리듬게임 자켓 전용 원스톱 생성 (`composite` 16:9×4, `rhythm_jacket` 16:9×4 + 1:1×4)
+  - `flow_generate_video`: 영상 클립 전용 생성 (원화 보존 모션 + 한국어 대사 확률 조립)
+  - `flow_configure_settings`: 모드(`image`/`video`)·모델·비율·해상도(`1K`/`2K`/`360p`/`720p`)·개수 전환
+  - `flow_list_layers` / `flow_edit_layer` / `flow_separate_layers` / `flow_move_layer`: Nano Banana 3 자동 세그먼트 감지, 트루 투명 PNG 분리·추출, 색상/수정/삭제, 좌표 이동·스케일·회전
   - `flow_screenshot`: 실시간 생성 상태 모니터링 캡처
   - `flow_get_downloads`: 생성물 자동 수집 및 로컬 동기화
-  - `flow_download_images`: 현재 화면의 생성 이미지를 원하는 파일명으로 일괄 다운로드 + 워터마크 자동 제거
+  - `flow_download_images` / `flow_download_videos`: 현재 화면의 생성 이미지(`.png` + 워터마크 자동 제거) / 동영상(`.mp4`) 일괄 다운로드
   - `flow_remove_watermarks`: 파일/폴더 단위 워터마크 제거 — **실제로 찍힌 요소(별·AI 캡슐)만** 지우고, 없으면 이미지를 건드리지 않음
 
 > 💡 **타이포그래피 생성 전 준비:** `flow_generate_typography`는 현재 열린 프로젝트의 프롬프트 창에 지시문을 넣고 생성만 누릅니다. 먼저 새 프로젝트(또는 새 세션)를 열고 `flow_upload_media`로 원본을 올린 뒤, 프롬프트 창의 `+`(소재 추가)에서 그 이미지를 참조 칩으로 붙여야 원화가 보존됩니다(Image-to-Image). 순서는 [AGENTS.md](AGENTS.md) 14절.
