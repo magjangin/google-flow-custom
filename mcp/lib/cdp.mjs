@@ -155,9 +155,17 @@ export async function getActiveWs(port = activePort) {
 
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("CDP WebSocket 연결 시간 초과")), 5000);
+    const timer = setTimeout(() => {
+      try { ws.close(); } catch {}
+      reject(new Error("CDP WebSocket 연결 시간 초과"));
+    }, 5000);
     ws.onopen = () => { clearTimeout(timer); resolve(); };
-    ws.onerror = () => { clearTimeout(timer); reject(new Error("CDP WebSocket 연결 실패")); };
+    ws.onerror = () => {
+      clearTimeout(timer);
+      if (activeWs === ws) activeWs = null;
+      try { ws.close(); } catch {}
+      reject(new Error("CDP WebSocket 연결 실패"));
+    };
   });
   // 앱을 껐다 켜면 예전 소켓이 닫힌다. 닫힌 소켓을 붙잡고 있지 않도록 비운다.
   ws.onclose = () => { if (activeWs === ws) activeWs = null; };
@@ -168,6 +176,10 @@ export async function getActiveWs(port = activePort) {
 
 export function sendCdp(ws, method, params = {}) {
   return new Promise((resolve, reject) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      reject(new Error(`CDP 연결이 열려 있지 않습니다 (${method})`));
+      return;
+    }
     const id = nextReqId++;
     const timer = setTimeout(() => {
       ws.removeEventListener("message", handler);
@@ -192,7 +204,13 @@ export function sendCdp(ws, method, params = {}) {
     };
 
     ws.addEventListener("message", handler);
-    ws.send(JSON.stringify({ id, method, params }));
+    try {
+      ws.send(JSON.stringify({ id, method, params }));
+    } catch (err) {
+      clearTimeout(timer);
+      ws.removeEventListener("message", handler);
+      reject(new Error(`CDP 전송 실패 (${method}): ${err.message}`));
+    }
   });
 }
 
@@ -213,14 +231,18 @@ export function detectLayerTaskState(bodyText = "", snackbarText = "") {
 }
 
 export function listFiles(dir) {
-  return readdirSync(dir, { withFileTypes: true })
-    .filter(e => e.isFile())
-    .map(e => {
-      const fullPath = join(dir, e.name);
+  const results = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (!e.isFile()) continue;
+    const fullPath = join(dir, e.name);
+    try {
       const stat = statSync(fullPath);
-      return { name: e.name, path: fullPath, mtime: stat.mtimeMs, size: stat.size };
-    })
-    .sort((a, b) => b.mtime - a.mtime);
+      results.push({ name: e.name, path: fullPath, mtime: stat.mtimeMs, size: stat.size });
+    } catch {
+      // 조회 직후 삭제되었거나 접근 불가한 파일은 건너뛴다
+    }
+  }
+  return results.sort((a, b) => b.mtime - a.mtime);
 }
 
 /** 에이전트가 준 파일명에서 경로 부분을 떼어 다운로드 폴더 밖으로 나가지 못하게 한다 */

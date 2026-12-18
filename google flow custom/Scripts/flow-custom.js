@@ -46,7 +46,7 @@
         if (byAttr) return byAttr;
         const tabs = document.querySelectorAll('button[role="tab"]');
         for (const tab of tabs) {
-            if (/프로젝트|Projects/i.test(tab.innerText || '')) return tab;
+            if (/프로젝트|Projects/i.test(tab.textContent || '')) return tab;
         }
         return null;
     }

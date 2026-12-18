@@ -8,7 +8,7 @@ export async function handleFlowDownloadVideos(args = {}) {
   const filenames = args?.filenames || [];
   const filename = args?.filename || args?.outputName;
   const prefix = args?.prefix || "Flow_Video";
-  const limit = args?.limit || 20;
+  const limit = Math.max(1, Math.min(100, Math.round(Number(args?.limit) || 20)));
   const useTimestamp = args?.useTimestamp === true;
 
   if (!existsSync(DOWNLOADS_DIR)) {
@@ -156,7 +156,7 @@ export async function handleFlowDownloadImages(args) {
   const filenames = args?.filenames || []; // 에이전트가 직접 지정하는 파일명 배열
   const filename = args?.filename || args?.outputName; // 단일 이미지 파일명 지정 시
   const prefix = args?.prefix || "Flow_Image";
-  const limit = args?.limit || 50;
+  const limit = Math.max(1, Math.min(200, Math.round(Number(args?.limit) || 50)));
   const deleteOriginal = args?.deleteOriginal !== false; // 기본값 true (워터마크 원본 삭제)
   const useTimestamp = args?.useTimestamp === true; // 타임스탬프 난수는 명시 요청 시에만
   const includeAll = args?.includeAll === true; // 상세 편집 화면에서도 전체 레일 이미지 다운로드 시 true

@@ -270,13 +270,26 @@ def remove_watermark_from_image(input_path, output_path=None, delete_original=Fa
     if not is_success:
         raise RuntimeError("이미지 인코딩에 실패했습니다.")
 
+    if not same_file:
+        out_dir = os.path.dirname(os.path.abspath(output_path))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+
     # 원본 파일 교체 모드인 경우: 임시 파일에 쓴 뒤 os.replace로 한 번에 바꾼다
     # (예전처럼 원본을 먼저 지우면 그 사이 실패할 때 원본까지 잃는다)
     if same_file:
         temp_out = input_path + ".tmp" + (ext if ext else ".png")
-        with open(temp_out, "wb") as f:
-            encoded_img.tofile(f)
-        os.replace(temp_out, output_path)
+        try:
+            with open(temp_out, "wb") as f:
+                encoded_img.tofile(f)
+            os.replace(temp_out, output_path)
+        except Exception:
+            if os.path.exists(temp_out):
+                try:
+                    os.remove(temp_out)
+                except OSError:
+                    pass
+            raise
     else:
         with open(output_path, "wb") as f:
             encoded_img.tofile(f)
