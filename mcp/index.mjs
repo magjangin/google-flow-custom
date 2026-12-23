@@ -32,10 +32,26 @@ process.stdin.on("data", chunk => {
     if (!trimmed) continue;
     try {
       const req = JSON.parse(trimmed);
-      handleRpc(req);
+      handleRpc(req).catch(err => {
+        sendResponse(req?.id, { error: { code: -32603, message: err?.message || String(err) } });
+      });
     } catch (e) {
       // JSON 파싱 에러 무시
     }
+  }
+});
+
+process.stdin.on("end", () => {
+  const trimmed = buffer.trim();
+  buffer = "";
+  if (!trimmed) return;
+  try {
+    const req = JSON.parse(trimmed);
+    handleRpc(req).catch(err => {
+      sendResponse(req?.id, { error: { code: -32603, message: err?.message || String(err) } });
+    });
+  } catch (e) {
+    // JSON 파싱 에러 무시
   }
 });
 
@@ -51,13 +67,28 @@ async function handleRpc(req) {
       },
       serverInfo: {
         name: "google-flow-custom",
-        version: "1.3.2"
+        version: "1.3.3"
       }
     });
     return;
   }
 
-  if (method === "notifications/initialized") {
+  if (method === "notifications/initialized" || method === "initialized") {
+    return;
+  }
+
+  if (method === "ping") {
+    sendResponse(id, {});
+    return;
+  }
+
+  if (method === "resources/list") {
+    sendResponse(id, { resources: [] });
+    return;
+  }
+
+  if (method === "prompts/list") {
+    sendResponse(id, { prompts: [] });
     return;
   }
 
@@ -113,7 +144,7 @@ async function handleRpc(req) {
 
 function sendResponse(id, resultOrObj) {
   if (id === undefined) return;
-  const payload = resultOrObj.error
+  const payload = resultOrObj && resultOrObj.error
     ? { jsonrpc: "2.0", id, error: resultOrObj.error }
     : { jsonrpc: "2.0", id, result: resultOrObj };
   process.stdout.write(JSON.stringify(payload) + "\n");
