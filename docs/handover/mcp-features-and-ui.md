@@ -56,3 +56,10 @@
   - `flow_click`: 대상 요소를 못 찾았고 `빠른 흐름` 탭 자체가 아니라면 `ensureProjectsTab()`로 `프로젝트` 탭 전환 후 1회 재탐색(`switchedProjectsTab: true` 반환).
   - `flow_status`: `isHomePage`, `activeHomeTab`(`"projects"` | `"quick_flows"` | `null`) 필드 추가.
 - **검증:** `mcp/scripts/check_home_projects_tab.mjs` 추가 및 `npm test` 7종 전체 통과 + `dotnet build`/`dotnet publish` 후 실기 라이브 검증 통과.
+
+---
+
+## 2026-12-24 다운로드 도구 두 가지 수정 (v1.3.4, `mcp/lib/cdp.mjs`, `mcp/tools/downloads.mjs`)
+- **여러 영상 받기가 20초에서 끊기던 문제:** 그리드 화면에서는 썸네일을 하나씩 열어 영상 주소를 모은다(하나에 최대 약 10.6초). 그런데 `sendCdp`의 제한이 20초로 고정이라 몇 편만 넘어도 `CDP 요청 시간 초과`로 끝났다. `sendCdp(ws, method, params, timeoutMs)`로 부르는 쪽에서 늘릴 수 있게 하고, 영상 수집은 `limit`에 비례해 최대 5분, 이미지 추출은 최대 3분, 브라우저 안 영상 받기는 2분으로 뒀다. 기본값은 그대로 20초다.
+- **자동 연번 이름이 이전 파일을 덮어쓰던 문제:** 파일명을 주지 않으면 언제나 `Flow_Image_01.png`부터 저장해, 두 번째 다운로드가 첫 번째 결과를 말없이 지웠다. `nextNumberedName()`이 비어 있는 다음 번호를 쓴다. **파일명을 직접 지정한 경우(`filename`/`filenames`)는 예전처럼 그 이름으로 덮어쓴다.**
+- **검증:** `mcp/scripts/check_downloads.mjs` 추가, `npm test` 8종 통과. 실제 Flow 화면에서 여러 편을 받아 보는 확인은 하지 않았다(생성물이 있는 로그인 화면 필요).

@@ -174,7 +174,8 @@ export async function getActiveWs(port = activePort) {
   return ws;
 }
 
-export function sendCdp(ws, method, params = {}) {
+/** timeoutMs: 페이지 안에서 오래 도는 스크립트(썸네일 순회, 대용량 이미지 추출)는 넉넉히 넘긴다. */
+export function sendCdp(ws, method, params = {}, timeoutMs = 20000) {
   return new Promise((resolve, reject) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       reject(new Error(`CDP 연결이 열려 있지 않습니다 (${method})`));
@@ -183,8 +184,8 @@ export function sendCdp(ws, method, params = {}) {
     const id = nextReqId++;
     const timer = setTimeout(() => {
       ws.removeEventListener("message", handler);
-      reject(new Error(`CDP 요청 시간 초과: ${method}`));
-    }, 20000);
+      reject(new Error(`CDP 요청 시간 초과: ${method} (${Math.round(timeoutMs / 1000)}초)`));
+    }, timeoutMs);
 
     const handler = (event) => {
       try {
@@ -243,6 +244,16 @@ export function listFiles(dir) {
     }
   }
   return results.sort((a, b) => b.mtime - a.mtime);
+}
+
+/** 자동 연번 이름(prefix_01.ext)이 이미 있으면 다음 번호로 넘긴다. 이전에 받은 파일을 덮어쓰지 않기 위해서다. */
+export function nextNumberedName(dir, prefix, start, ext) {
+  let n = start;
+  let name;
+  do {
+    name = safeFileName(`${prefix}_${String(n++).padStart(2, "0")}${ext}`);
+  } while (existsSync(join(dir, name)));
+  return name;
 }
 
 /** 에이전트가 준 파일명에서 경로 부분을 떼어 다운로드 폴더 밖으로 나가지 못하게 한다 */

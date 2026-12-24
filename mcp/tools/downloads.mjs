@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DOWNLOADS_DIR, getActiveWs, sendCdp, safeFileName, runWatermarkRemover } from "../lib/cdp.mjs";
+import { DOWNLOADS_DIR, getActiveWs, sendCdp, safeFileName, nextNumberedName, runWatermarkRemover } from "../lib/cdp.mjs";
 
 export async function handleFlowDownloadVideos(args = {}) {
   const ws = await getActiveWs();
@@ -68,7 +68,7 @@ export async function handleFlowDownloadVideos(args = {}) {
     expression: collectScript,
     returnByValue: true,
     awaitPromise: true
-  });
+  }, Math.min(300000, 20000 + limit * 11000)); // 썸네일 하나에 최대 약 10.6초(열기 6.25 + 돌아오기 4.3)
 
   const collected = evalRes?.result?.value || [];
   if (!Array.isArray(collected) || collected.length === 0) {
@@ -108,7 +108,7 @@ export async function handleFlowDownloadVideos(args = {}) {
           })()`,
           returnByValue: true,
           awaitPromise: true
-        });
+        }, 120000);
         const b64 = b64Res?.result?.value;
         if (!b64) throw new Error("브라우저 fetch 실패");
         buf = Buffer.from(b64, "base64");
@@ -123,7 +123,7 @@ export async function handleFlowDownloadVideos(args = {}) {
       } else if (useTimestamp) {
         fname = `${basePrefix}_${Date.now()}_${i + 1}.mp4`;
       } else {
-        fname = `${basePrefix}_${String(i + 1).padStart(2, "0")}.mp4`;
+        fname = nextNumberedName(DOWNLOADS_DIR, basePrefix, i + 1, ".mp4");
       }
       fname = safeFileName(fname);
       if (!fname.toLowerCase().endsWith(".mp4")) fname += ".mp4";
@@ -224,7 +224,7 @@ export async function handleFlowDownloadImages(args) {
     expression: extractScript,
     returnByValue: true,
     awaitPromise: true
-  });
+  }, Math.min(180000, 20000 + limit * 2000));
 
   const extracted = evalRes?.result?.value || [];
   if (!Array.isArray(extracted) || extracted.length === 0) {
@@ -252,7 +252,7 @@ export async function handleFlowDownloadImages(args) {
       fname = `${basePrefix}_${Date.now()}_${item.index + 1}.png`;
     } else {
       // 난수 없이 직관적인 연번 파일명 (예: BAD_APPLE_01.png)
-      fname = `${basePrefix}_${String(item.index + 1).padStart(2, '0')}.png`;
+      fname = nextNumberedName(DOWNLOADS_DIR, basePrefix, item.index + 1, ".png");
     }
 
     fname = safeFileName(fname);

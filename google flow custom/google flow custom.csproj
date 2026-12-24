@@ -7,7 +7,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <Version>1.3.3</Version>
+    <Version>1.3.4</Version>
     <!-- 게시 폴더에 패키지의 pdb·xml(libSkiaSharp.pdb 84MB 등 약 100MB)이 섞이지 않게 한다. -->
     <CopyDebugSymbolFilesFromPackages>false</CopyDebugSymbolFilesFromPackages>
     <CopyDocumentationFilesFromPackages>false</CopyDocumentationFilesFromPackages>
