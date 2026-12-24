@@ -17,6 +17,7 @@ import { handleFlowDownloadVideos, handleFlowDownloadImages } from "./tools/down
 import { handleFlowListLayers } from "./tools/layers_core.mjs";
 import { handleFlowEditLayer, handleFlowSeparateLayers } from "./tools/layers_edit.mjs";
 import { handleFlowMoveLayer } from "./tools/layers_transform.mjs";
+import { findArgumentError } from "./lib/arguments.mjs";
 import { TOOLS } from "./tools/schemas.mjs";
 
 let buffer = "";
@@ -67,7 +68,7 @@ async function handleRpc(req) {
       },
       serverInfo: {
         name: "google-flow-custom",
-        version: "1.3.4"
+        version: "1.3.5"
       }
     });
     return;
@@ -101,6 +102,8 @@ async function handleRpc(req) {
     const name = params?.name;
     const args = params?.arguments || {};
     try {
+      const problem = findArgumentError(TOOLS, name, args);
+      if (problem) throw new Error(problem);
       let res;
       switch (name) {
         case "flow_launch": res = await handleFlowLaunch(args); break;
