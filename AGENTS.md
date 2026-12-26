@@ -21,7 +21,7 @@ Google Flow(`https://flow.google.com/`)를 독립 창으로 실행하는 Avaloni
 - **앱 빌드:** `dotnet build "google flow custom.slnx"`
 - **단일 파일 배포(`publish/win-x64`):** `dotnet publish "google flow custom/google flow custom.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o "publish/win-x64"`
 - **원격 디버깅 실행(DOM 확인):** `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9334"; Start-Process "google flow custom\bin\Debug\net10.0\google flow custom.exe"`
-- **MCP 정적/단위 테스트 (8종, 크레딧 0):** `node --check mcp/index.mjs` 후 `npm --prefix mcp test`
+- **MCP 정적/단위 테스트 (9종, 크레딧 0):** `node --check mcp/index.mjs` 후 `npm --prefix mcp test`
 - **Claude Code MCP 등록:** `claude mcp add -s user google-flow-custom -- node "H:/source/repos/google flow custom/mcp/index.mjs"`
 
 ---

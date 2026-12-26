@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { nextNumberedName, sendCdp } from "../lib/cdp.mjs";
+import { nextNumberedName, safeFileName, sendCdp } from "../lib/cdp.mjs";
 
 // 1. 자동 연번 이름은 이전에 받은 파일을 덮어쓰지 않는다
 const dir = mkdtempSync(join(tmpdir(), "flow-dl-"));
@@ -16,7 +16,14 @@ try {
   rmSync(dir, { recursive: true, force: true });
 }
 
-// 2. sendCdp 제한 시간은 부르는 쪽에서 늘릴 수 있다
+// 2. safeFileName은 Windows 예약 장치명과 끝 점·공백을 방어한다
+assert.equal(safeFileName("CON.png"), "_CON.png");
+assert.equal(safeFileName("nul"), "_nul");
+assert.equal(safeFileName("COM1 .mp4"), "_COM1 .mp4");
+assert.equal(safeFileName("foo.."), "foo");
+assert.equal(safeFileName(".."), "file");
+
+// 3. sendCdp 제한 시간은 부르는 쪽에서 늘릴 수 있다
 globalThis.WebSocket ??= { OPEN: 1 };
 const silent = { readyState: WebSocket.OPEN, addEventListener() {}, removeEventListener() {}, send() {} };
 const started = Date.now();

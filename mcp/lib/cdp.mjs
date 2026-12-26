@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { join, dirname, basename } from "node:path";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 
@@ -256,7 +256,15 @@ export function nextNumberedName(dir, prefix, start, ext) {
   return name;
 }
 
-/** 에이전트가 준 파일명에서 경로 부분을 떼어 다운로드 폴더 밖으로 나가지 못하게 한다 */
+/** 에이전트가 준 파일명에서 경로 조각·금지 문자·Windows 예약 장치명을 정리해 다운로드 폴더 밖으로 나가지 못하게 한다 */
 export function safeFileName(name) {
-  return basename(String(name)).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+  const raw = String(name ?? "").split(/[\\/]+/).filter(Boolean).pop() ?? "";
+  let cleaned = raw.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "");
+  if (!cleaned || cleaned === "." || cleaned === "..") return "file";
+  const dotIdx = cleaned.indexOf(".");
+  const stem = (dotIdx >= 0 ? cleaned.slice(0, dotIdx) : cleaned).replace(/[. ]+$/, "");
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(stem)) {
+    cleaned = `_${cleaned}`;
+  }
+  return cleaned;
 }

@@ -90,6 +90,8 @@ export async function handleFlowDownloadVideos(args = {}) {
         const res = await fetch(item.src, { signal: AbortSignal.timeout(30000) });
         if (res.ok) {
           buf = Buffer.from(await res.arrayBuffer());
+        } else {
+          await res.body?.cancel().catch(() => {});
         }
       } catch { /* Node 직접 fetch 실패 시 브라우저 내부 fetch 폴백 */ }
 
