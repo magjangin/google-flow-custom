@@ -279,7 +279,8 @@ export async function handleFlowGenerateTypography(args) {
   // 직전 작업이 동영상 모드였더라도 타이포그래피/썸네일 생성은 항상 이미지 모드 + 기본 4개(x4)를 보장한다.
   // transparent: true면 트루 투명 배경을 지원하는 Nano Banana 3를 기본 선택한다.
   const effectiveModel = model || (isTransparent ? "Nano Banana 3" : undefined);
-  const effectiveCount = Math.max(1, Math.min(4, Math.round(Number(count ?? 4))));
+  const rawCount = Number(count ?? 4);
+  const effectiveCount = Number.isFinite(rawCount) ? Math.max(1, Math.min(4, Math.round(rawCount))) : 4;
   let settingsInfo = null;
   if (submit && typeof handleFlowConfigureSettings === "function") {
     const cfgRes = await handleFlowConfigureSettings({

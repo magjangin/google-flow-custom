@@ -6,9 +6,17 @@ namespace google_flow_custom
 {
     public partial class MainWindow : Window
     {
+        private bool _isClosed;
+
         public MainWindow()
         {
             InitializeComponent();
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            _isClosed = true;
+            base.OnClosed(e);
         }
 
         private void WebView_OnEnvironmentRequested(object? sender, WebViewEnvironmentRequestedEventArgs e) =>
@@ -18,6 +26,7 @@ namespace google_flow_custom
         {
             try
             {
+                if (_isClosed) return;
                 if (e.IsSuccess)
                     await GoogleFlowWebView.ApplyCustomScriptAsync(WebView);
             }
@@ -34,7 +43,8 @@ namespace google_flow_custom
             try
             {
                 await GoogleFlowWebView.ConfigureCoreAsync(WebView);
-                WebView.Source = GoogleFlowWebView.FlowUri;
+                if (!_isClosed)
+                    WebView.Source = GoogleFlowWebView.FlowUri;
             }
             catch (Exception ex)
             {

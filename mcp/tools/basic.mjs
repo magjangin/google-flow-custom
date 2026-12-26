@@ -13,6 +13,7 @@ import {
   DEFAULT_PORT,
   DOWNLOADS_DIR,
   uploadedAssetAliases,
+  isValidPort,
   ensureAppRunning,
   getActiveWs,
   sendCdp,
@@ -23,7 +24,10 @@ import {
 } from "../lib/cdp.mjs";
 
 export async function handleFlowLaunch(args) {
-  const port = args?.port || DEFAULT_PORT;
+  const port = args?.port === undefined || args?.port === null ? DEFAULT_PORT : Number(args.port);
+  if (!isValidPort(port)) {
+    throw new Error(`유효하지 않은 포트 번호입니다: ${args?.port} (1~65535 정수)`);
+  }
   const { pages } = await ensureAppRunning(port);
   const target = pages.find(p => p.type === "page") || pages[0];
   return {

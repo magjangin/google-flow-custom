@@ -78,8 +78,11 @@ export async function handleFlowConfigureSettings(args = {}) {
   else if (normThink === "high" || normThink === "높음") postModelRadios.push("높음");
 
   if (count !== undefined && count !== null) {
-    const n = Math.max(1, Math.min(4, Math.round(Number(count))));
-    postModelRadios.push(`x${n}`);
+    const rawCount = Number(count);
+    if (Number.isFinite(rawCount)) {
+      const n = Math.max(1, Math.min(4, Math.round(rawCount)));
+      postModelRadios.push(`x${n}`);
+    }
   }
 
   const script = `(async () => {

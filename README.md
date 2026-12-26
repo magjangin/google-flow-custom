@@ -14,7 +14,7 @@
   <img src="docs/badges/avalonia.svg" alt="Avalonia UI 12.2.2" />
   <img src="docs/badges/webview2.svg" alt="WebView2" />
   <img src="docs/badges/platform.svg" alt="Platform Windows x64" />
-  <img src="docs/badges/version.svg" alt="Version 1.3.2" />
+  <img src="docs/badges/version.svg" alt="Version 1.3.7" />
 </p>
 
 ---
@@ -59,7 +59,7 @@
   - `flow_download_images` / `flow_download_videos`: 현재 화면의 생성 이미지(`.png` + 워터마크 자동 제거) / 동영상(`.mp4`) 일괄 다운로드
   - `flow_remove_watermarks`: 파일/폴더 단위 워터마크 제거 — **실제로 찍힌 요소(별·AI 캡슐)만** 지우고, 없으면 이미지를 건드리지 않음
 
-> 💡 **타이포그래피 생성 전 준비:** `flow_generate_typography`는 현재 열린 프로젝트의 프롬프트 창에 지시문을 넣고 생성만 누릅니다. 먼저 새 프로젝트(또는 새 세션)를 열고 `flow_upload_media`로 원본을 올린 뒤, 프롬프트 창의 `+`(소재 추가)에서 그 이미지를 참조 칩으로 붙여야 원화가 보존됩니다(Image-to-Image). 순서는 [AGENTS.md](AGENTS.md) 14절.
+> 💡 **타이포그래피 생성 전 준비:** `flow_generate_typography`는 현재 열린 프로젝트의 프롬프트 창에 지시문을 넣고 생성만 누릅니다. 먼저 새 프로젝트(또는 새 세션)를 열고 `flow_upload_media`로 원본을 올린 뒤, 프롬프트 창의 `+`(소재 추가)에서 그 이미지를 참조 칩으로 붙여야 원화가 보존됩니다(Image-to-Image). 순서는 [typography-pipeline.md](docs/handover/typography-pipeline.md).
 - 🛠️ **DevTools(F12) 내장**: 우클릭 "검사" 또는 F12 키로 언제든 실제 DOM을 열람하고 디버깅할 수 있습니다.
 
 ---
@@ -143,9 +143,15 @@ google-flow-custom/
 │   └── Assets/
 │       └── icon.png / icon.ico     # 애플리케이션 아이콘
 ├── mcp/
-│   ├── index.mjs                   # CDP 기반 Antigravity/Claude Code MCP 서버
+│   ├── index.mjs                   # CDP 기반 Antigravity/Claude Code MCP 서버 진입점
+│   ├── package.json                # 모듈 설정 및 테스트 스크립트 (9종)
+│   ├── safety.mjs                  # 정책 필터 오탐 순화·메타데이터 제거·중립 파일명
+│   ├── lib/
+│   │   ├── arguments.mjs           # 도구 호출 전 스키마 인자 검증
+│   │   └── cdp.mjs                 # CDP 연결·파일명/URL 보안·워터마크 실행 래퍼
+│   ├── tools/                      # 기능별 MCP 도구 핸들러 및 스키마
 │   └── scripts/
-│       └── check_typography_prompt.mjs  # Flow 없이 배치별 타이포 프롬프트 점검 (크레딧 안 듦)
+│       └── check_*.mjs             # Flow 없이 실행하는 단위/회귀 테스트 9종 (크레딧 0)
 ├── publish/win-x64/                # 단일 실행 파일 빌드 산출물
 ├── docs/badges/                    # 로컬 렌더링용 SVG 배지
 ├── AGENTS.md                       # 멀티 에이전트 인수인계 문서

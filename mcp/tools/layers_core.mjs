@@ -113,7 +113,7 @@ export async function ensureEditPage(ws, { tileIndex, tileQuery } = {}) {
       const q = ${JSON.stringify(tileQuery ? String(tileQuery).trim().toLowerCase() : null)};
       const idx = ${tileIndex !== undefined && tileIndex !== null ? Number(tileIndex) : "null"};
       let target = null;
-      if (idx !== null && !Number.isNaN(idx)) {
+      if (idx !== null && Number.isFinite(idx)) {
         target = tiles[idx] || null;
       } else if (q) {
         target = tiles.find(t => (t.getAttribute('aria-label') || '').toLowerCase().includes(q)) || null;

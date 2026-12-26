@@ -32,7 +32,8 @@ export function buildVideoPrompt({
     throw new Error("prompt 매개변수가 필요합니다.");
   }
 
-  const clampedChance = Math.max(0, Math.min(1, Number(koreanDialogueChance ?? 0.8)));
+  const rawChance = Number(koreanDialogueChance ?? 0.8);
+  const clampedChance = Number.isFinite(rawChance) ? Math.max(0, Math.min(1, rawChance)) : 0.8;
   const roll = randomFn();
   const includeDialogue = typeof forceDialogue === "boolean" ? forceDialogue : roll < clampedChance;
 
@@ -79,7 +80,8 @@ export function resolveImageGenerationPlan({
   aspectRatios
 } = {}) {
   const normalizedTaskType = taskType === "rhythm_jacket" ? "rhythm_jacket" : "composite";
-  const countPerBatch = Math.max(1, Math.min(4, Math.round(Number(count ?? 4))));
+  const rawCount = Number(count ?? 4);
+  const countPerBatch = Number.isFinite(rawCount) ? Math.max(1, Math.min(4, Math.round(rawCount))) : 4;
   let ratios;
   if (Array.isArray(aspectRatios) && aspectRatios.length > 0) {
     ratios = aspectRatios.map(r => String(r).trim()).filter(Boolean);

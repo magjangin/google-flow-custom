@@ -16,11 +16,73 @@ export const DEFAULT_EXE_PATHS = [
 export const DOWNLOADS_DIR = join(homedir(), "Downloads", "GoogleFlow_Downloads");
 export const WATERMARK_SCRIPT_PATH = join(REPO_ROOT, "google flow custom", "Scripts", "remove_watermark.py");
 
+export function isValidPort(port) {
+  const n = Number(port);
+  return Number.isInteger(n) && n >= 1 && n <= 65535;
+}
+
+function isPrivateOrReservedIpv4(a, b) {
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+function isBlockedIpv6(host) {
+  const raw = host.toLowerCase();
+  if (raw === "::" || raw === "::1") return true;
+  if (/^(fc|fd)[0-9a-f]{2}:/.test(raw) || /^fe[89ab][0-9a-f]:/.test(raw)) return true;
+  const v4Dotted = raw.match(/^(?:::ffff:)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4Dotted) {
+    return isPrivateOrReservedIpv4(Number(v4Dotted[1]), Number(v4Dotted[2]));
+  }
+  const v4Hex = raw.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (v4Hex) {
+    const hi = parseInt(v4Hex[1], 16);
+    return isPrivateOrReservedIpv4((hi >> 8) & 0xff, hi & 0xff);
+  }
+  return false;
+}
+
+/**
+ * Node fetch로 외부 미디어(영상 등)를 받기 전에 SSRF/자격증명/비HTTP 스킴을 차단한다.
+ * DNS 끝 점(.) 우회, 사설/루프백/링크로컬 IPv4·IPv6 및 IPv4-mapped IPv6를 검사한다.
+ */
+export function isSafeExternalMediaUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl ?? ""));
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  if (parsed.username || parsed.password) return false;
+  const rawHost = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (!rawHost) return false;
+  if (rawHost === "localhost" || rawHost.endsWith(".localhost") || rawHost.endsWith(".local")) return false;
+  const bare = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+  if (bare.includes(":")) {
+    return !isBlockedIpv6(bare);
+  }
+  const v4 = bare.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const octets = v4.slice(1).map(Number);
+    if (octets.some(o => o < 0 || o > 255)) return false;
+    return !isPrivateOrReservedIpv4(octets[0], octets[1]);
+  }
+  return true;
+}
+
 /**
  * remove_watermark.py 실행. targetPath는 파일 경로, 폴더 경로, 또는 파일 경로 배열(한 번의 python 실행으로 일괄 처리).
  * python + OpenCV 기동이 1초 가까이 걸리므로 여러 장은 배열로 넘겨 프로세스를 한 번만 띄운다.
  */
 export function runWatermarkRemover(targetPath, isDir = false, deleteOriginal = true, outputPath = null) {
+  if (Array.isArray(targetPath) && targetPath.length === 0) {
+    return Promise.resolve({ processed_count: 0, results: [] });
+  }
   return new Promise((resolve, reject) => {
     const pyArgs = [WATERMARK_SCRIPT_PATH];
     if (Array.isArray(targetPath)) {
@@ -50,7 +112,17 @@ export function runWatermarkRemover(targetPath, isDir = false, deleteOriginal = 
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      try { py.kill(); } catch {}
+      if (process.platform === "win32" && py.pid) {
+        try {
+          const killer = spawn("taskkill", ["/PID", String(py.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+          killer.on("error", () => { try { py.kill(); } catch {} });
+          killer.unref();
+        } catch {
+          try { py.kill(); } catch {}
+        }
+      } else {
+        try { py.kill(); } catch {}
+      }
       reject(new Error(`워터마크 제거 스크립트 시간 초과 (${timeoutMs / 1000}초)`));
     }, timeoutMs);
 
@@ -88,8 +160,9 @@ let nextReqId = 1;
 export const uploadedAssetAliases = new Map();
 
 export async function getPages(port = DEFAULT_PORT) {
+  if (!isValidPort(port)) return null;
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`http://127.0.0.1:${Number(port)}/json`, { signal: AbortSignal.timeout(1500) });
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
       return null;
@@ -154,7 +227,10 @@ export async function getActiveWs(port = activePort) {
   if (!target) {
     target = pages.find(p => p.type === "page" && p.webSocketDebuggerUrl);
   }
-  if (!target) target = pages[0];
+  if (!target) target = pages.find(p => p.webSocketDebuggerUrl);
+  if (!target?.webSocketDebuggerUrl) {
+    throw new Error("유효한 CDP WebSocket 주소를 찾을 수 없습니다. flow_launch를 다시 호출해 주세요.");
+  }
 
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -185,17 +261,25 @@ export function sendCdp(ws, method, params = {}, timeoutMs = 20000) {
       return;
     }
     const id = nextReqId++;
-    const timer = setTimeout(() => {
+    const cleanup = () => {
+      clearTimeout(timer);
       ws.removeEventListener("message", handler);
+      ws.removeEventListener("close", onClose);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
       reject(new Error(`CDP 요청 시간 초과: ${method} (${Math.round(timeoutMs / 1000)}초)`));
     }, timeoutMs);
+    const onClose = () => {
+      cleanup();
+      reject(new Error(`CDP 연결이 닫혔습니다 (${method})`));
+    };
 
     const handler = (event) => {
       try {
         const msg = JSON.parse(event.data);
         if (msg.id === id) {
-          clearTimeout(timer);
-          ws.removeEventListener("message", handler);
+          cleanup();
           if (msg.error) {
             reject(new Error(`CDP 오류 (${method}): ${JSON.stringify(msg.error)}`));
           } else {
@@ -208,11 +292,11 @@ export function sendCdp(ws, method, params = {}, timeoutMs = 20000) {
     };
 
     ws.addEventListener("message", handler);
+    ws.addEventListener("close", onClose);
     try {
       ws.send(JSON.stringify({ id, method, params }));
     } catch (err) {
-      clearTimeout(timer);
-      ws.removeEventListener("message", handler);
+      cleanup();
       reject(new Error(`CDP 전송 실패 (${method}): ${err.message}`));
     }
   });
@@ -266,7 +350,7 @@ export function safeFileName(name) {
   if (!cleaned || cleaned === "." || cleaned === "..") return "file";
   const dotIdx = cleaned.indexOf(".");
   const stem = (dotIdx >= 0 ? cleaned.slice(0, dotIdx) : cleaned).replace(/[. ]+$/, "");
-  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(stem)) {
+  if (/^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])$/i.test(stem)) {
     cleaned = `_${cleaned}`;
   }
   return cleaned;

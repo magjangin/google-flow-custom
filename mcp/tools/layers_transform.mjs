@@ -36,26 +36,32 @@ export function computeSegmentDragDelta({
   const curRefX = isTopLeft ? tboxRect.left : (tboxRect.left + tboxRect.width / 2);
   const curRefY = isTopLeft ? tboxRect.top : (tboxRect.top + tboxRect.height / 2);
 
+  const assertFinite = (val, fieldName) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) throw new Error(`유효하지 않은 ${fieldName} 값입니다: ${val}`);
+    return n;
+  };
+
   let destRefX = curRefX;
   if (targetXRatio !== undefined && targetXRatio !== null) {
-    destRefX = boundsRect.left + Number(targetXRatio) * boundsRect.width;
+    destRefX = boundsRect.left + assertFinite(targetXRatio, "targetXRatio") * boundsRect.width;
   } else if (targetX !== undefined && targetX !== null) {
-    destRefX = boundsRect.left + Number(targetX) * scaleX;
+    destRefX = boundsRect.left + assertFinite(targetX, "targetX") * scaleX;
   } else if (dxRatio !== undefined && dxRatio !== null) {
-    destRefX = curRefX + Number(dxRatio) * boundsRect.width;
+    destRefX = curRefX + assertFinite(dxRatio, "dxRatio") * boundsRect.width;
   } else if (dx !== undefined && dx !== null) {
-    destRefX = curRefX + Number(dx) * scaleX;
+    destRefX = curRefX + assertFinite(dx, "dx") * scaleX;
   }
 
   let destRefY = curRefY;
   if (targetYRatio !== undefined && targetYRatio !== null) {
-    destRefY = boundsRect.top + Number(targetYRatio) * boundsRect.height;
+    destRefY = boundsRect.top + assertFinite(targetYRatio, "targetYRatio") * boundsRect.height;
   } else if (targetY !== undefined && targetY !== null) {
-    destRefY = boundsRect.top + Number(targetY) * scaleY;
+    destRefY = boundsRect.top + assertFinite(targetY, "targetY") * scaleY;
   } else if (dyRatio !== undefined && dyRatio !== null) {
-    destRefY = curRefY + Number(dyRatio) * boundsRect.height;
+    destRefY = curRefY + assertFinite(dyRatio, "dyRatio") * boundsRect.height;
   } else if (dy !== undefined && dy !== null) {
-    destRefY = curRefY + Number(dy) * scaleY;
+    destRefY = curRefY + assertFinite(dy, "dy") * scaleY;
   }
 
   const screenDx = Math.round(destRefX - curRefX);

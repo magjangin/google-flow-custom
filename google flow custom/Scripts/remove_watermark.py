@@ -9,6 +9,7 @@ OpenCV cv2.inpaint(TELEA)로 원본 디테일을 손상 없이 자연스럽게 �
 import sys
 import os
 import json
+import shutil
 import argparse
 from functools import lru_cache
 from pathlib import Path
@@ -112,6 +113,8 @@ def _ring_outline_star(L, cx, cy, s):
 def detect_watermarks(img):
     """찾은 워터마크 요소 목록. 요소: {kind, cx, cy, score, ...}"""
     h, w = img.shape[:2]
+    if h < 16 or w < 16:
+        return []
     s = w / BASE_W
     L = _lightness(img)  # LAB 변환은 한 번만
     hp = _highpass(img, L, sigma=9.0 * s)
@@ -119,7 +122,10 @@ def detect_watermarks(img):
     interp = cv2.INTER_LINEAR if s > 1.0 else cv2.INTER_AREA
     found = []
 
-    star = cv2.resize(_star_template(STAR_R), None, fx=s, fy=s, interpolation=interp)
+    star_tpl = _star_template(STAR_R)
+    if star_tpl.shape[0] * s < 3 or star_tpl.shape[1] * s < 3:
+        return []
+    star = cv2.resize(star_tpl, None, fx=s, fy=s, interpolation=interp)
     # 두 별 위치는 따로 판정한다(한 이미지에 둘 다 찍힌 사례 있음: p5_03)
     for kind, (dx, dy) in STAR_SPOTS.items():
         cx, cy = w - dx * s, h - dy * s
@@ -233,7 +239,12 @@ def remove_watermark_from_image(input_path, output_path=None, delete_original=Fa
             p = Path(input_path)
             output_path = str(p.parent / f"{p.stem}_clean{p.suffix}")
 
-    same_file = os.path.abspath(input_path) == os.path.abspath(output_path)
+    same_file = os.path.normcase(os.path.realpath(input_path)) == os.path.normcase(os.path.realpath(output_path))
+    if not same_file and os.path.exists(output_path):
+        try:
+            same_file = os.path.samefile(input_path, output_path)
+        except OSError:
+            pass
     if detected_type == "none" and same_file:
         # 워터마크가 없고 제자리 교체면 파일을 다시 쓰지 않는다.
         # (예전에는 다시 인코딩해 덮어써서 JPG는 매번 화질이 깎이고 수정 시각도 바뀌었다)
@@ -241,7 +252,28 @@ def remove_watermark_from_image(input_path, output_path=None, delete_original=Fa
                 "detected_type": detected_type, "has_transparency": has_transparency,
                 "original_deleted": False, "rewritten": False}
 
-    # 워터마크가 없으면 픽셀을 건드리지 않는다(원본 그대로 저장/유지)
+    # 워터마크가 없으면 픽셀을 건드리지 않는다(동일 확장자 복사 시 재인코딩 없이 원본 바이트 보존)
+    ext = os.path.splitext(output_path)[1]
+    in_ext = os.path.splitext(input_path)[1]
+    if detected_type == "none" and not same_file and in_ext.lower() == ext.lower():
+        out_dir = os.path.dirname(os.path.abspath(output_path))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+        shutil.copy2(input_path, output_path)
+        if delete_original and os.path.exists(input_path):
+            try:
+                os.remove(input_path)
+            except Exception as e:
+                print(f"원본 파일 삭제 실패: {e}", file=sys.stderr)
+        return {
+            "status": "success",
+            "input": input_path,
+            "output": output_path,
+            "detected_type": detected_type,
+            "has_transparency": has_transparency,
+            "original_deleted": delete_original,
+            "rewritten": False
+        }
     if detected_type == "none":
         restored = raw_img
     else:
@@ -265,7 +297,6 @@ def remove_watermark_from_image(input_path, output_path=None, delete_original=Fa
             restored = inpainted_bgr
 
     # 임시 파일로 저장 후 원본 교체 또는 저장
-    ext = os.path.splitext(output_path)[1]
     is_success, encoded_img = cv2.imencode(ext if ext else ".png", restored)
     if not is_success:
         raise RuntimeError("이미지 인코딩에 실패했습니다.")
@@ -278,7 +309,7 @@ def remove_watermark_from_image(input_path, output_path=None, delete_original=Fa
     # 원본 파일 교체 모드인 경우: 임시 파일에 쓴 뒤 os.replace로 한 번에 바꾼다
     # (예전처럼 원본을 먼저 지우면 그 사이 실패할 때 원본까지 잃는다)
     if same_file:
-        temp_out = input_path + ".tmp" + (ext if ext else ".png")
+        temp_out = f"{input_path}.{os.getpid()}.tmp{ext if ext else '.png'}"
         try:
             with open(temp_out, "wb") as f:
                 encoded_img.tofile(f)

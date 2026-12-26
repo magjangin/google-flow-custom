@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DOWNLOADS_DIR, getActiveWs, sendCdp, safeFileName, nextNumberedName, runWatermarkRemover } from "../lib/cdp.mjs";
+import { DOWNLOADS_DIR, getActiveWs, sendCdp, safeFileName, nextNumberedName, runWatermarkRemover, isSafeExternalMediaUrl } from "../lib/cdp.mjs";
 
 export async function handleFlowDownloadVideos(args = {}) {
   const ws = await getActiveWs();
@@ -86,14 +86,38 @@ export async function handleFlowDownloadVideos(args = {}) {
     const item = collected[i];
     try {
       let buf = null;
-      try {
-        const res = await fetch(item.src, { signal: AbortSignal.timeout(30000) });
-        if (res.ok) {
-          buf = Buffer.from(await res.arrayBuffer());
-        } else {
-          await res.body?.cancel().catch(() => {});
+      const isBlobUrl = typeof item.src === "string" && item.src.startsWith("blob:");
+      if (!isBlobUrl && !isSafeExternalMediaUrl(item.src)) {
+        throw new Error(`허용되지 않는 동영상 URL입니다: ${item.src}`);
+      }
+      if (!isBlobUrl) {
+        try {
+          let curUrl = item.src;
+          for (let hop = 0; hop <= 5; hop++) {
+            const res = await fetch(curUrl, { redirect: "manual", signal: AbortSignal.timeout(30000) });
+            if (res.status >= 300 && res.status < 400) {
+              const loc = res.headers.get("location");
+              await res.body?.cancel().catch(() => {});
+              if (!loc || hop === 5) break;
+              const nextUrl = new URL(loc, curUrl).toString();
+              if (!isSafeExternalMediaUrl(nextUrl)) {
+                throw new Error(`허용되지 않는 리다이렉트 대상입니다: ${nextUrl}`);
+              }
+              curUrl = nextUrl;
+              continue;
+            }
+            if (res.ok) {
+              buf = Buffer.from(await res.arrayBuffer());
+            } else {
+              await res.body?.cancel().catch(() => {});
+            }
+            break;
+          }
+        } catch (err) {
+          if (err?.message?.includes("허용되지 않는 리다이렉트")) throw err;
+          /* Node 직접 fetch 실패 시 브라우저 내부 fetch 폴백 */
         }
-      } catch { /* Node 직접 fetch 실패 시 브라우저 내부 fetch 폴백 */ }
+      }
 
       if (!buf) {
         const b64Res = await sendCdp(ws, "Runtime.evaluate", {

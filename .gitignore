@@ -33,3 +33,17 @@ __pycache__/
 node_modules/
 mcp/node_modules/
 
+## Secrets / Local sessions / Temp
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*cookies*.json
+*session*.json
+*credentials*.json
+*.sqlite*
+*.db
+*.tmp
+
