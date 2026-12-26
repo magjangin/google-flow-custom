@@ -68,7 +68,7 @@ async function handleRpc(req) {
       },
       serverInfo: {
         name: "google-flow-custom",
-        version: "1.3.5"
+        version: "1.3.6"
       }
     });
     return;

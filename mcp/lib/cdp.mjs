@@ -90,7 +90,10 @@ export const uploadedAssetAliases = new Map();
 export async function getPages(port = DEFAULT_PORT) {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(1500) });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
     return await res.json();
   } catch {
     return null;

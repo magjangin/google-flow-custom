@@ -1,8 +1,8 @@
 # google flow custom (AGENTS.md)
 
-Google Flow(`https://flow.google.com/`)를 독립 창으로 실행하는 Avalonia WebView2 뷰어(`Scripts/flow-custom.js` 주입)와 CDP(`9334`) 기반 MCP 서버(`mcp/index.mjs` v1.3.5) 프로젝트입니다.
+Google Flow(`https://flow.google.com/`)를 독립 창으로 실행하는 Avalonia WebView2 뷰어(`Scripts/flow-custom.js` 주입)와 CDP(`9334`) 기반 MCP 서버(`mcp/index.mjs` v1.3.6) 프로젝트입니다.
 기술 스택은 .NET 10, Avalonia 12.2.2, `Avalonia.Controls.WebView` 12.1.2, `Microsoft.Web.WebView2` 1.0.3124.44이며, 게임 모드가 아닌 앱/도구이므로 Build ID·Mono/Il2Cpp는 해당 없습니다.
-원격 저장소는 `origin`(GitHub 공개 `main`)과 `local`(`H:\local-repos\google flow custom.git`)이며, 2026-12-15 기준 홈 `프로젝트` 탭 자동 전환, `npm test` 7종 및 실기 라이브 검증을 통과했습니다.
+원격 저장소는 `origin`(GitHub 공개 `main`)과 `local`(`H:\local-repos\google flow custom.git`)이며, 2026-12-15 기준 홈 `프로젝트` 탭 자동 전환, `npm test` 9종 및 실기 라이브 검증을 통과했습니다.
 
 ---
 
