@@ -14,7 +14,7 @@
   <img src="docs/badges/avalonia.svg" alt="Avalonia UI 12.2.2" />
   <img src="docs/badges/webview2.svg" alt="WebView2" />
   <img src="docs/badges/platform.svg" alt="Platform Windows x64" />
-  <img src="docs/badges/version.svg" alt="Version 1.3.8" />
+  <img src="docs/badges/version.svg" alt="Version 1.3.9" />
 </p>
 
 ---
