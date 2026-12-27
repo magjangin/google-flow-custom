@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  copyNewFile,
   nextNumberedName,
+  saveDownload,
   safeFileName,
   sendCdp,
   isValidPort,
@@ -19,6 +21,30 @@ try {
   writeFileSync(join(dir, "Flow_Image_02.png"), "b");
   assert.equal(nextNumberedName(dir, "Flow_Image", 1, ".png"), "Flow_Image_03.png");
   assert.equal(nextNumberedName(dir, "..\\밖", 1, ".png"), "밖_01.png", "경로 조각은 떼어 낸다");
+
+  // 1-1. 도구가 지은 이름은 예전 결과를 덮어쓰지 않는다(여러 세션이 같은 순간 써도 모두 남는다)
+  assert.equal(await saveDownload(dir, "Flow_Layer_01_사람.png", "처음"), "Flow_Layer_01_사람.png");
+  assert.equal(await saveDownload(dir, "Flow_Layer_01_사람.png", "다시"), "Flow_Layer_01_사람_02.png");
+  assert.equal(readFileSync(join(dir, "Flow_Layer_01_사람.png"), "utf8"), "처음");
+  const names = await Promise.all(Array.from({ length: 20 }, (_, i) => saveDownload(dir, "겹침.png", `내용${i}`)));
+  assert.equal(new Set(names).size, 20);
+  names.forEach((n, i) => assert.equal(readFileSync(join(dir, n), "utf8"), `내용${i}`));
+
+  // 직접 정한 이름은 덮어쓰지만, 한 번에 받는 파일끼리는 겹치지 않는다
+  assert.equal(await saveDownload(dir, "cover.png", "1", true), "cover.png");
+  assert.equal(await saveDownload(dir, "cover.png", "2", true), "cover.png");
+  assert.equal(await saveDownload(dir, "Cover.png", "3", true, ["cover.png"]), "Cover_02.png");
+  assert.equal(readFileSync(join(dir, "cover.png"), "utf8"), "2");
+
+  // 1-2. 폴더로 복사할 때도 마찬가지고, 내용까지 같으면 사본을 늘리지 않는다
+  const project = join(dir, "작업 폴더");
+  mkdirSync(project);
+  writeFileSync(join(project, "Flow_Image_01.png"), "앞 묶음");
+  assert.equal(copyNewFile(join(dir, "Flow_Image_01.png"), project), join(project, "Flow_Image_01_02.png"));
+  assert.equal(copyNewFile(join(dir, "cover.png"), project), join(project, "cover.png"));
+  assert.equal(copyNewFile(join(dir, "cover.png"), project), join(project, "cover.png"));
+  assert.equal(readFileSync(join(project, "Flow_Image_01.png"), "utf8"), "앞 묶음");
+  assert.equal(readdirSync(project).length, 3);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

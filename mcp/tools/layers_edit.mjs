@@ -1,7 +1,6 @@
-import { existsSync, copyFileSync, mkdirSync } from "node:fs";
-import { join, basename } from "node:path";
+import { existsSync, mkdirSync } from "node:fs";
 import { sanitizePolicyTerms } from "../safety.mjs";
-import { DOWNLOADS_DIR, getActiveWs, sendCdp } from "../lib/cdp.mjs";
+import { DOWNLOADS_DIR, copyNewFile, getActiveWs, sendCdp } from "../lib/cdp.mjs";
 import { handleFlowClick } from "./basic.mjs";
 import { handleFlowDownloadImages } from "./downloads.mjs";
 import {
@@ -198,6 +197,7 @@ export async function handleFlowEditLayer(args = {}) {
       const dlName = filename || `${prefix || "Flow_Layer"}_${String(target.index + 1).padStart(2, "0")}_${safeLabel}.png`;
       const dlRes = await handleFlowDownloadImages({
         filename: dlName,
+        autoNamed: args.autoNamed === true || !filename,
         limit: 1,
         deleteOriginal,
         skipWatermarkRemoval
@@ -295,6 +295,7 @@ export async function handleFlowSeparateLayers(args = {}) {
         openResult: true,
         download: true,
         filename: fname,
+        autoNamed: true,
         deleteOriginal,
         skipWatermarkRemoval
       });
@@ -329,9 +330,7 @@ export async function handleFlowSeparateLayers(args = {}) {
     if (!existsSync(destinationFolder)) mkdirSync(destinationFolder, { recursive: true });
     for (const srcPath of savedPaths) {
       if (!existsSync(srcPath)) continue;
-      const destPath = join(destinationFolder, basename(srcPath));
-      copyFileSync(srcPath, destPath);
-      copied.push({ source: srcPath, destination: destPath });
+      copied.push({ source: srcPath, destination: copyNewFile(srcPath, destinationFolder) });
     }
   }
 

@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DOWNLOADS_DIR, getActiveWs, sendCdp, safeFileName, nextNumberedName, runWatermarkRemover, isSafeExternalMediaUrl } from "../lib/cdp.mjs";
+import { DOWNLOADS_DIR, getActiveWs, sendCdp, safeFileName, nextNumberedName, saveDownload, runWatermarkRemover, isSafeExternalMediaUrl } from "../lib/cdp.mjs";
 
 export async function handleFlowDownloadVideos(args = {}) {
   const ws = await getActiveWs();
@@ -154,8 +153,9 @@ export async function handleFlowDownloadVideos(args = {}) {
       fname = safeFileName(fname);
       if (!fname.toLowerCase().endsWith(".mp4")) fname += ".mp4";
 
+      const chosen = Boolean((collected.length === 1 && filename) || filenames[i]);
+      fname = await saveDownload(DOWNLOADS_DIR, fname, buf, chosen, savedFiles.map(f => f.name));
       const fullPath = join(DOWNLOADS_DIR, fname);
-      await writeFile(fullPath, buf);
       savedFiles.push({ name: fname, path: fullPath, width: item.width, height: item.height, sizeBytes: buf.length });
     } catch (e) {
       errors.push({ index: i, src: item.src, error: e.message });
@@ -284,9 +284,9 @@ export async function handleFlowDownloadImages(args) {
     fname = safeFileName(fname);
     if (!fname.toLowerCase().endsWith(".png")) fname += ".png";
 
+    const chosen = !args?.autoNamed && Boolean((extracted.length === 1 && filename) || filenames[item.index]);
+    fname = await saveDownload(DOWNLOADS_DIR, fname, Buffer.from(item.b64, "base64"), chosen, downloadedFiles.map(f => f.name));
     const fullPath = join(DOWNLOADS_DIR, fname);
-    const buf = Buffer.from(item.b64, "base64");
-    await writeFile(fullPath, buf);
     downloadedFiles.push({
       path: fullPath,
       name: fname,

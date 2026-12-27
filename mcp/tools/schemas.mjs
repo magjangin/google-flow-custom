@@ -204,7 +204,7 @@ export const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        filename: { type: "string", description: "단일 이미지 다운로드 시 에이전트가 직접 지정할 파일명 (예: 원신_La_Vaguelette.png)" },
+        filename: { type: "string", description: "단일 이미지 다운로드 시 에이전트가 직접 지정할 파일명 (예: 원신_La_Vaguelette.png). 같은 이름이 있으면 덮어씀" },
         filenames: {
           type: "array",
           items: { type: "string" },

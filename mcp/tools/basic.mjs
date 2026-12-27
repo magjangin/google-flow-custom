@@ -1,4 +1,4 @@
-import { existsSync, statSync, copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, statSync, mkdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join, basename, extname } from "node:path";
 import { tmpdir } from "node:os";
@@ -18,6 +18,7 @@ import {
   getActiveWs,
   sendCdp,
   detectLayerTaskState,
+  copyNewFile,
   listFiles,
   safeFileName,
   runWatermarkRemover
@@ -534,9 +535,7 @@ export async function handleFlowGetDownloads(args) {
   if (destFolder && files.length > 0) {
     if (!existsSync(destFolder)) mkdirSync(destFolder, { recursive: true });
     for (const file of files.slice(0, copyCount)) {
-      const targetPath = join(destFolder, file.name);
-      copyFileSync(file.path, targetPath);
-      copied.push({ source: file.path, destination: targetPath });
+      copied.push({ source: file.path, destination: copyNewFile(file.path, destFolder) });
     }
   }
 

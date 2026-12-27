@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { constants, copyFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 
@@ -341,6 +342,45 @@ export function nextNumberedName(dir, prefix, start, ext) {
     name = safeFileName(`${prefix}_${String(n++).padStart(2, "0")}${ext}`);
   } while (existsSync(join(dir, name)));
   return name;
+}
+
+/** 같은 이름이 있으면 뒤에 번호를 붙인다(cover.png → cover_02.png). */
+export function freeName(dir, name) {
+  const ext = extname(name);
+  const stem = name.slice(0, name.length - ext.length);
+  let out = name;
+  for (let n = 2; existsSync(join(dir, out)); n++) out = `${stem}_${String(n).padStart(2, "0")}${ext}`;
+  return out;
+}
+
+/**
+ * 받은 파일을 저장하고 실제로 쓴 이름을 돌려준다. 도구가 지은 이름은 예전 결과를 덮어쓰지 않게 빈 이름에만 쓴다.
+ * 에이전트가 직접 정한 이름(chosen)은 그 이름으로 덮어쓰되, 한 번에 받는 파일끼리(saved) 겹치면 번호를 붙인다.
+ */
+export async function saveDownload(dir, name, data, chosen = false, saved = []) {
+  if (chosen && !saved.some(s => s.toLowerCase() === name.toLowerCase())) {
+    await writeFile(join(dir, name), data);
+    return name;
+  }
+  for (;;) {
+    const free = freeName(dir, name);
+    try {
+      await writeFile(join(dir, free), data, { flag: "wx" });
+      return free;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err; // 다른 세션이 방금 같은 이름을 썼으면 다음 번호로
+    }
+  }
+}
+
+/** 폴더로 복사하되 다른 내용의 같은 이름은 덮어쓰지 않는다. 내용까지 같으면 그대로 둔다. */
+export function copyNewFile(src, dir) {
+  const name = basename(src);
+  const same = join(dir, name);
+  if (existsSync(same) && statSync(same).size === statSync(src).size && readFileSync(same).equals(readFileSync(src))) return same;
+  const dest = join(dir, freeName(dir, name));
+  copyFileSync(src, dest, constants.COPYFILE_EXCL);
+  return dest;
 }
 
 /** 에이전트가 준 파일명에서 경로 조각·금지 문자·Windows 예약 장치명을 정리해 다운로드 폴더 밖으로 나가지 못하게 한다 */

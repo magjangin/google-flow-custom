@@ -400,6 +400,7 @@ export async function handleFlowMoveLayer(args = {}) {
         const dlName = filename || `${prefix}_01.png`;
         const dlRes = await handleFlowDownloadImages({
           filename: dlName,
+          autoNamed: !filename,
           limit: 1,
           deleteOriginal,
           skipWatermarkRemoval
