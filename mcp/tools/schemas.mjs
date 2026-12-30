@@ -3,6 +3,7 @@
 export const TOOLS = [
   {
     name: "flow_launch",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     description: "Google Flow Custom 데스크톱 앱을 CDP 디버깅 모드로 실행하고 연결을 초기화합니다.",
     inputSchema: {
       type: "object",
@@ -13,6 +14,7 @@ export const TOOLS = [
   },
   {
     name: "flow_status",
+    annotations: { readOnlyHint: true, openWorldHint: true },
     description: "현재 Google Flow 페이지의 URL, 제목, 로그인 상태, 생성 진행 여부, 정책 필터 차단 감지 여부(policyBlocked/recoveryHint) 및 DOM 요약 정보를 확인합니다. wait=true 시 생성이 끝날 때까지 대기합니다.",
     inputSchema: {
       type: "object",
@@ -25,6 +27,7 @@ export const TOOLS = [
   },
   {
     name: "flow_navigate",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     description: "Google Flow 창 내에서 지정된 URL로 이동합니다. Flow 홈(https://flow.google.com/)으로 이동 시 기본으로 '프로젝트' 탭으로 자동 전환합니다.",
     inputSchema: {
       type: "object",
@@ -36,6 +39,7 @@ export const TOOLS = [
   },
   {
     name: "flow_eval",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     description: "Google Flow 웹페이지 콘텍스트에서 임의의 JavaScript 코드를 실행하고 반환값을 얻습니다.",
     inputSchema: {
       type: "object",
@@ -47,6 +51,7 @@ export const TOOLS = [
   },
   {
     name: "flow_click",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     description: "Flow 페이지의 특정 버튼이나 요소를 클릭합니다. CSS 선택자 또는 텍스트로 지정 가능합니다. 홈 화면에서 '새 프로젝트' 등 프로젝트 탭 요소를 찾을 때 현재 '빠른 흐름' 탭이라면 자동으로 '프로젝트' 탭으로 전환 후 클릭합니다.",
     inputSchema: {
       type: "object",
@@ -58,6 +63,7 @@ export const TOOLS = [
   },
   {
     name: "flow_type",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     description: "Flow 페이지의 입력 필드(프롬프트 창 등)에 텍스트를 입력합니다. 필요 시 sanitizePolicy로 정책 필터 오탐 유발 단어를 순화할 수 있습니다.",
     inputSchema: {
       type: "object",
@@ -72,6 +78,7 @@ export const TOOLS = [
   },
   {
     name: "flow_upload_media",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     description: "Google Flow 웹 화면에 로컬 이미지 파일들을 업로드(미디어/소재 추가)합니다. 정책 필터 오탐 방지를 위해 기본으로 PNG 텍스트/EXIF 메타데이터를 제거하고 중립 ASCII 파일명(media_01_xxxxxx.png)으로 업로드합니다.",
     inputSchema: {
       type: "object",
@@ -94,6 +101,7 @@ export const TOOLS = [
   },
   {
     name: "flow_generate_typography",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     description: "[이미지/썸네일/자켓 전용] 유튜브 썸네일 및 리듬게임 커스텀 차트·자켓용 멀티모달 테마 추론 기반 알잘딱 타이포그래피(2단 와이드 하단/상단 배치, 애니 원작 로고풍 글자→테마 아이콘 치환 또는 네온 글로우+네거티브 스페이스 심볼 음각, 한국어·일본어 글자 왜곡 방지, 참조 이미지 칩 자동 첨부)를 이미지 모드(mode: 'image', 기본 4개 x4)에서 생성합니다. ※ 영상 생성에는 절대 사용하지 말고 flow_generate_video를 사용하세요.",
     inputSchema: {
       type: "object",
@@ -142,6 +150,7 @@ export const TOOLS = [
   },
   {
     name: "flow_generate_image",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     description: "[이미지 합성 / 리듬게임 자켓 전용] 로컬 이미지 업로드(선택) + 소재 칩 첨부 + 이미지 모드(mode: 'image') 설정 + 프롬프트 제출을 원스톱으로 실행합니다. 기본값: taskType='composite'(이미지 합성/썸네일)는 16:9 x4(4장), taskType='rhythm_jacket'(리듬게임 자켓)는 직사각형 16:9 x4 + 정사각형 1:1 x4(총 8장)을 연속 생성합니다.",
     inputSchema: {
       type: "object",
@@ -165,6 +174,7 @@ export const TOOLS = [
   },
   {
     name: "flow_screenshot",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     description: "현재 Google Flow 창의 실제 화면을 캡처하여 이미지 파일로 저장하고 경로를 반환합니다.",
     inputSchema: {
       type: "object",
@@ -175,6 +185,7 @@ export const TOOLS = [
   },
   {
     name: "flow_get_downloads",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     description: "Google Flow 다운로드 폴더(Downloads/GoogleFlow_Downloads)의 최신 생성물 파일 목록을 조회하고 지정된 폴더(composites 등)로 복사합니다. 필요 시 워터마크 자동 제거를 함께 수행합니다.",
     inputSchema: {
       type: "object",
@@ -187,6 +198,7 @@ export const TOOLS = [
   },
   {
     name: "flow_remove_watermarks",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     description: "[이미지/썸네일/자켓 전용] 이미지 또는 폴더 내 이미지들의 Google 워터마크(우하단 별/AI 캡슐)를 인페인팅 복원 스크립트로 감쪽같이 지우고, 워터마크가 있는 원본 사진을 삭제하여 깨끗한 복원 이미지로 유지합니다.",
     inputSchema: {
       type: "object",
@@ -200,6 +212,7 @@ export const TOOLS = [
   },
   {
     name: "flow_download_images",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     description: "[이미지/썸네일/자켓 전용] Google Flow 현재 작업 화면의 생성 이미지(.png)들을 일괄 다운로드하고 워터마크를 제거합니다. ※ 동영상(.mp4) 다운로드는 flow_download_videos를 사용하세요.",
     inputSchema: {
       type: "object",
@@ -221,6 +234,7 @@ export const TOOLS = [
   },
   {
     name: "flow_configure_settings",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     description: "[공통 모드/옵션 전환] Google Flow 하단 설정 팝오버를 열어 모드(image: 이미지/썸네일/자켓, video: 동영상 클립), 모델(Nano Banana 3, Nano Banana 2.1 등), 동영상 방식(frames/ingredients), 화면 비율(16:9/1:1/9:16/4:3/3:4 — 이미지 드롭다운·동영상 라디오 모두 지원), 해상도(이미지: 1K/2K, 동영상: 360p/720p), 사고 수준(low/medium/high), 생성 개수(1~4)를 전환·설정합니다.",
     inputSchema: {
       type: "object",
@@ -237,6 +251,7 @@ export const TOOLS = [
   },
   {
     name: "flow_list_layers",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     description: "[레이어 분리 전용] Google Flow 이미지 상세 편집 화면(/edit/)에서 Nano Banana 3가 자동 감지한 레이어(세그먼트: Background, Character, Logo text 등) 목록과 위치·영역 정보를 조회합니다. 프로젝트 그리드 화면이면 지정한 타일(또는 첫 번째 생성 이미지)을 자동으로 열어 세그먼트 분석 완료까지 대기합니다.",
     inputSchema: {
       type: "object",
@@ -250,6 +265,7 @@ export const TOOLS = [
   },
   {
     name: "flow_edit_layer",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     description: "[레이어 분리·편집 전용] 상세 편집 화면에서 특정 레이어(세그먼트)를 선택해 추출(extract: 트루 투명 PNG 새 애셋 생성), 배경 삭제(remove_background), 부분 수정(edit), 정밀 HEX 색상 변경(recolor), 삭제 및 배경 인페인팅 복원(delete)을 수행합니다.",
     inputSchema: {
       type: "object",
@@ -277,6 +293,7 @@ export const TOOLS = [
   },
   {
     name: "flow_separate_layers",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     description: "[일괄 레이어 분리 전용] 하나의 이미지에서 여러 레이어(세그먼트)를 순차적으로 Nano Banana 3 추출(트루 투명 알파 PNG)하여 로컬 폴더에 레이어별 파일 번들로 일괄 저장합니다.",
     inputSchema: {
       type: "object",
@@ -297,6 +314,7 @@ export const TOOLS = [
   },
   {
     name: "flow_move_layer",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     description: "[세그먼트 좌표 이동·크기조절·회전 전용] Nano Banana 3가 분리한 세그먼트(레이어)를 지정한 좌표(원본 이미지 픽셀 targetX/targetY, 0~1 정규화 비율 targetXRatio/targetYRatio, 또는 상대 이동 dx/dy/dxRatio/dyRatio)로 드래그 이동하고 선택적으로 크기(scale)·회전(rotateDeg) 후 '변경사항 적용'으로 자연스럽게 합성(빈 자리 배경 자동 복원)합니다. moves 배열로 여러 레이어를 한 번에 재배치할 수 있습니다.",
     inputSchema: {
       type: "object",
@@ -353,6 +371,7 @@ export const TOOLS = [
   },
   {
     name: "flow_generate_video",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     description: "[영상/모션 클립 전용] 이미지-투-비디오·애니메이션 영상 클립 생성 전용 도구입니다. 로컬 이미지 업로드(선택) + 소재 칩 첨부 + 동영상 모드(mode: 'video', 기본 x4, 16:9, 720p, 소재 방식) + 자연스러운 원화 보존 모션 + 한국어 대사 확률(기본 80%) 프롬프트 조립 및 생성을 실행합니다. ※ 유튜브 썸네일·리듬게임 자켓·타이포그래피 정지 이미지 생성에는 사용하지 말고 flow_generate_typography를 사용하세요.",
     inputSchema: {
       type: "object",
@@ -380,6 +399,7 @@ export const TOOLS = [
   },
   {
     name: "flow_download_videos",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     description: "[영상/모션 클립 전용] Google Flow 현재 작업 화면의 생성된 동영상(<video>)들을 Downloads/GoogleFlow_Downloads 폴더에 .mp4 파일로 다운로드합니다. ※ 정지 이미지(.png) 다운로드는 flow_download_images를 사용하세요.",
     inputSchema: {
       type: "object",
