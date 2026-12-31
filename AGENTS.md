@@ -14,6 +14,7 @@ Google Flow(`https://flow.google.com/`)를 독립 창으로 실행하는 Avaloni
 5. **자켓/타이포 실전 운영 규칙:** 1:1 무텍스트 자켓은 Pillow `1280×1280` 레터박스 가이드 후 상하 아웃페인팅(`do NOT draw feet or shoes`)을 사용하고, 16:9 타이포그래피는 반드시 깨끗한 새 프로젝트에 원본 1장만 업로드한 뒤 생성합니다.
 6. **워터마크 `adb-mcp` 호환 & 중복 실행 금지:** `Scripts/remove_watermark.py`의 `detect_and_create_watermark_mask(img) -> (mask, detected_type)` 시그니처와 `Scripts/wm_templates/` 위치를 절대 변경하지 않으며, 이미 정리한 폴더에 `flow_get_downloads({removeWatermarks: true})`를 재실행하지 않습니다.
 7. **수정 후 검증 의무:** 타이포·안전 필터·MCP 수정 시 `mcp/`에서 `npm test`(9종, 크레딧 0)를 실행하고, C#·스크립트 변경 시 `dotnet build`/`dotnet publish`로 확인합니다.
+8. **MCP 안정성 (2026-12-31):** `mcp/index.mjs`에 `stdout` `EPIPE` 종료 가드, `safeFileName` 한글 NFC 정규화, 동영상 브라우저 `fetch` 폴백 60초 `AbortSignal.timeout`을 적용했습니다.
 
 ---
 

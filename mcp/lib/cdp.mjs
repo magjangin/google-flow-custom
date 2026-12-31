@@ -385,7 +385,7 @@ export function copyNewFile(src, dir) {
 
 /** 에이전트가 준 파일명에서 경로 조각·금지 문자·Windows 예약 장치명을 정리해 다운로드 폴더 밖으로 나가지 못하게 한다 */
 export function safeFileName(name) {
-  const raw = String(name ?? "").split(/[\\/]+/).filter(Boolean).pop() ?? "";
+  const raw = String(name ?? "").normalize("NFC").split(/[\\/]+/).filter(Boolean).pop() ?? "";
   let cleaned = raw.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "");
   if (!cleaned || cleaned === "." || cleaned === "..") return "file";
   const dotIdx = cleaned.indexOf(".");

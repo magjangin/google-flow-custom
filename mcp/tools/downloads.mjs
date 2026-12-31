@@ -121,7 +121,7 @@ export async function handleFlowDownloadVideos(args = {}) {
       if (!buf) {
         const b64Res = await sendCdp(ws, "Runtime.evaluate", {
           expression: `(async () => {
-            const res = await fetch(${JSON.stringify(item.src)});
+            const res = await fetch(${JSON.stringify(item.src)}, { signal: AbortSignal.timeout(60000) });
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const blob = await res.blob();
             return await new Promise((resolve, reject) => {

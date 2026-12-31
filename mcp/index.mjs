@@ -22,6 +22,9 @@ import { TOOLS } from "./tools/schemas.mjs";
 
 let buffer = "";
 
+process.stdout.on("error", err => {
+  if (err?.code === "EPIPE") process.exit(0);
+});
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", chunk => {
   buffer += chunk;
