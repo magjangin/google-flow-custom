@@ -22,34 +22,37 @@ export function isValidPort(port) {
   return Number.isInteger(n) && n >= 1 && n <= 65535;
 }
 
-function isPrivateOrReservedIpv4(a, b) {
+function isPrivateOrReservedIpv4(a, b, c = 0) {
   if (a === 0 || a === 10 || a === 127) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && c === 0) return true;
   if (a === 192 && b === 168) return true;
   if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
   return false;
 }
 
 function isBlockedIpv6(host) {
-  const raw = host.toLowerCase();
+  const raw = host.toLowerCase().split("%")[0];
   if (raw === "::" || raw === "::1") return true;
-  if (/^(fc|fd)[0-9a-f]{2}:/.test(raw) || /^fe[89ab][0-9a-f]:/.test(raw)) return true;
+  if (/^(fc|fd)[0-9a-f]{2}:/.test(raw) || /^fe[89ab][0-9a-f]:/.test(raw) || /^ff[0-9a-f]{2}:/.test(raw)) return true;
   const v4Dotted = raw.match(/^(?:::ffff:)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (v4Dotted) {
-    return isPrivateOrReservedIpv4(Number(v4Dotted[1]), Number(v4Dotted[2]));
+    return isPrivateOrReservedIpv4(Number(v4Dotted[1]), Number(v4Dotted[2]), Number(v4Dotted[3]));
   }
   const v4Hex = raw.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
   if (v4Hex) {
     const hi = parseInt(v4Hex[1], 16);
-    return isPrivateOrReservedIpv4((hi >> 8) & 0xff, hi & 0xff);
+    const lo = parseInt(v4Hex[2], 16);
+    return isPrivateOrReservedIpv4((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff);
   }
   return false;
 }
 
 /**
  * Node fetch로 외부 미디어(영상 등)를 받기 전에 SSRF/자격증명/비HTTP 스킴을 차단한다.
- * DNS 끝 점(.) 우회, 사설/루프백/링크로컬 IPv4·IPv6 및 IPv4-mapped IPv6를 검사한다.
+ * DNS 끝 점(.) 우회, 사설/루프백/링크로컬/멀티캐스트 IPv4·IPv6 및 IPv4-mapped IPv6를 검사한다.
  */
 export function isSafeExternalMediaUrl(rawUrl) {
   let parsed;
@@ -62,7 +65,13 @@ export function isSafeExternalMediaUrl(rawUrl) {
   if (parsed.username || parsed.password) return false;
   const rawHost = parsed.hostname.toLowerCase().replace(/\.+$/, "");
   if (!rawHost) return false;
-  if (rawHost === "localhost" || rawHost.endsWith(".localhost") || rawHost.endsWith(".local")) return false;
+  if (
+    rawHost === "localhost" ||
+    rawHost.endsWith(".localhost") ||
+    rawHost.endsWith(".local") ||
+    rawHost.endsWith(".internal") ||
+    rawHost === "metadata.google.internal"
+  ) return false;
   const bare = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
   if (bare.includes(":")) {
     return !isBlockedIpv6(bare);
@@ -71,7 +80,7 @@ export function isSafeExternalMediaUrl(rawUrl) {
   if (v4) {
     const octets = v4.slice(1).map(Number);
     if (octets.some(o => o < 0 || o > 255)) return false;
-    return !isPrivateOrReservedIpv4(octets[0], octets[1]);
+    return !isPrivateOrReservedIpv4(octets[0], octets[1], octets[2]);
   }
   return true;
 }
@@ -124,6 +133,8 @@ export function runWatermarkRemover(targetPath, isDir = false, deleteOriginal = 
       } else {
         try { py.kill(); } catch {}
       }
+      py.stdout?.destroy();
+      py.stderr?.destroy();
       reject(new Error(`워터마크 제거 스크립트 시간 초과 (${timeoutMs / 1000}초)`));
     }, timeoutMs);
 
