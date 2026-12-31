@@ -219,8 +219,8 @@ export async function handleFlowDownloadImages(args) {
     const results = [];
     for (let i = 0; i < Math.min(imgs.length, ${limit}); i++) {
       const img = imgs[i];
+      const canvas = document.createElement('canvas');
       try {
-        const canvas = document.createElement('canvas');
         canvas.width = img.naturalWidth || 1376;
         canvas.height = img.naturalHeight || 768;
         const ctx = canvas.getContext('2d');
@@ -241,6 +241,9 @@ export async function handleFlowDownloadImages(args) {
         });
       } catch (e) {
         results.push({ index: i, error: e.toString() });
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
       }
     }
     return results;

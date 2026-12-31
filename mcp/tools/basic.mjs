@@ -294,32 +294,33 @@ export async function handleFlowClick(args) {
   // 예전에는 물리 클릭 뒤에 JS el.click()을 "폴백"으로 또 보내서 한 번에 두 번 눌렸다
   // → 메뉴 트리거가 열렸다 바로 닫히는 증상(AGENTS.md 16절 함정)의 원인. 이제 둘 중 하나만 보낸다.
   let method = "js";
-  if (targetInfo.hitsTarget && targetInfo.x > 0 && targetInfo.y > 0) {
-    method = "mouse";
-    await sendCdp(ws, "Input.dispatchMouseEvent", {
-      type: "mousePressed",
-      x: Math.round(targetInfo.x),
-      y: Math.round(targetInfo.y),
-      button: "left",
-      clickCount: 1
-    });
-    await sendCdp(ws, "Input.dispatchMouseEvent", {
-      type: "mouseReleased",
-      x: Math.round(targetInfo.x),
-      y: Math.round(targetInfo.y),
-      button: "left",
-      clickCount: 1
-    });
-  } else {
-    // 3. 좌표가 다른 요소(오버레이 등)에 가려졌거나 화면 밖이면 JS 클릭만 보낸다.
-    await sendCdp(ws, "Runtime.evaluate", {
-      expression: `(() => { const el = window.__flowClickTarget; delete window.__flowClickTarget; if (el) el.click(); })()`
-    });
-  }
-  if (method === "mouse") {
+  try {
+    if (targetInfo.hitsTarget && targetInfo.x > 0 && targetInfo.y > 0) {
+      method = "mouse";
+      await sendCdp(ws, "Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: Math.round(targetInfo.x),
+        y: Math.round(targetInfo.y),
+        button: "left",
+        clickCount: 1
+      });
+      await sendCdp(ws, "Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: Math.round(targetInfo.x),
+        y: Math.round(targetInfo.y),
+        button: "left",
+        clickCount: 1
+      });
+    } else {
+      // 3. 좌표가 다른 요소(오버레이 등)에 가려졌거나 화면 밖이면 JS 클릭만 보낸다.
+      await sendCdp(ws, "Runtime.evaluate", {
+        expression: `(() => { const el = window.__flowClickTarget; delete window.__flowClickTarget; if (el) el.click(); })()`
+      });
+    }
+  } finally {
     await sendCdp(ws, "Runtime.evaluate", {
       expression: `delete window.__flowClickTarget;`
-    });
+    }).catch(() => {});
   }
 
   return {

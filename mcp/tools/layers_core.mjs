@@ -352,28 +352,31 @@ export async function clickSegmentBoxByIndex(ws, index) {
   const info = locRes?.result?.value;
   if (!info) throw new Error(`세그먼트 버튼(index=${index})을 찾지 못했습니다.`);
 
-  if (info.hitsTarget && info.x > 0 && info.y > 0) {
-    await sendCdp(ws, "Input.dispatchMouseEvent", {
-      type: "mousePressed",
-      x: info.x,
-      y: info.y,
-      button: "left",
-      clickCount: 1
-    });
-    await sendCdp(ws, "Input.dispatchMouseEvent", {
-      type: "mouseReleased",
-      x: info.x,
-      y: info.y,
-      button: "left",
-      clickCount: 1
-    });
+  try {
+    if (info.hitsTarget && info.x > 0 && info.y > 0) {
+      await sendCdp(ws, "Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: info.x,
+        y: info.y,
+        button: "left",
+        clickCount: 1
+      });
+      await sendCdp(ws, "Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: info.x,
+        y: info.y,
+        button: "left",
+        clickCount: 1
+      });
+    } else {
+      await sendCdp(ws, "Runtime.evaluate", {
+        expression: `(() => { const el = window.__flowSegmentTarget; delete window.__flowSegmentTarget; if (el) el.click(); })()`
+      });
+    }
+  } finally {
     await sendCdp(ws, "Runtime.evaluate", {
       expression: `delete window.__flowSegmentTarget;`
-    });
-  } else {
-    await sendCdp(ws, "Runtime.evaluate", {
-      expression: `(() => { const el = window.__flowSegmentTarget; delete window.__flowSegmentTarget; if (el) el.click(); })()`
-    });
+    }).catch(() => {});
   }
 
   // .segment-edit-popover 오픈 대기 (최대 4초)

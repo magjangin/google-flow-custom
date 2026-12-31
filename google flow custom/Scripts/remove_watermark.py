@@ -309,7 +309,7 @@ def remove_watermark_from_image(input_path, output_path=None, delete_original=Fa
     # 원본 파일 교체 모드인 경우: 임시 파일에 쓴 뒤 os.replace로 한 번에 바꾼다
     # (예전처럼 원본을 먼저 지우면 그 사이 실패할 때 원본까지 잃는다)
     if same_file:
-        temp_out = f"{input_path}.{os.getpid()}.tmp{ext if ext else '.png'}"
+        temp_out = f"{output_path}.{os.getpid()}.tmp{ext if ext else '.png'}"
         try:
             with open(temp_out, "wb") as f:
                 encoded_img.tofile(f)

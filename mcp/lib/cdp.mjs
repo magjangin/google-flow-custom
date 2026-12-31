@@ -167,6 +167,7 @@ export function runWatermarkRemover(targetPath, isDir = false, deleteOriginal = 
 }
 
 let activeWs = null;
+let connectingWsPromise = null;
 let activePort = DEFAULT_PORT;
 let nextReqId = 1;
 export const uploadedAssetAliases = new Map();
@@ -228,41 +229,52 @@ export async function getActiveWs(port = activePort) {
   if (activeWs && activeWs.readyState === WebSocket.OPEN) {
     return activeWs;
   }
-
-  const pages = await getPages(port);
-  if (!pages || pages.length === 0) {
-    throw new Error("실행 중인 Flow 페이지를 찾을 수 없습니다. flow_launch를 먼저 호출해주세요.");
+  if (connectingWsPromise) {
+    return connectingWsPromise;
   }
 
-  // flow.google.com 페이지 우선, 없으면 첫 번째 page 타입
-  let target = pages.find(p => p.url && p.url.includes("flow.google.com") && p.webSocketDebuggerUrl);
-  if (!target) {
-    target = pages.find(p => p.type === "page" && p.webSocketDebuggerUrl);
-  }
-  if (!target) target = pages.find(p => p.webSocketDebuggerUrl);
-  if (!target?.webSocketDebuggerUrl) {
-    throw new Error("유효한 CDP WebSocket 주소를 찾을 수 없습니다. flow_launch를 다시 호출해 주세요.");
-  }
+  connectingWsPromise = (async () => {
+    const pages = await getPages(port);
+    if (!pages || pages.length === 0) {
+      throw new Error("실행 중인 Flow 페이지를 찾을 수 없습니다. flow_launch를 먼저 호출해주세요.");
+    }
 
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      try { ws.close(); } catch {}
-      reject(new Error("CDP WebSocket 연결 시간 초과"));
-    }, 5000);
-    ws.onopen = () => { clearTimeout(timer); resolve(); };
-    ws.onerror = () => {
-      clearTimeout(timer);
-      if (activeWs === ws) activeWs = null;
-      try { ws.close(); } catch {}
-      reject(new Error("CDP WebSocket 연결 실패"));
-    };
-  });
-  // 앱을 껐다 켜면 예전 소켓이 닫힌다. 닫힌 소켓을 붙잡고 있지 않도록 비운다.
-  ws.onclose = () => { if (activeWs === ws) activeWs = null; };
+    // flow.google.com 페이지 우선, 없으면 첫 번째 page 타입
+    let target = pages.find(p => p.url && p.url.includes("flow.google.com") && p.webSocketDebuggerUrl);
+    if (!target) {
+      target = pages.find(p => p.type === "page" && p.webSocketDebuggerUrl);
+    }
+    if (!target) target = pages.find(p => p.webSocketDebuggerUrl);
+    if (!target?.webSocketDebuggerUrl) {
+      throw new Error("유효한 CDP WebSocket 주소를 찾을 수 없습니다. flow_launch를 다시 호출해 주세요.");
+    }
 
-  activeWs = ws;
-  return ws;
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        try { ws.close(); } catch {}
+        reject(new Error("CDP WebSocket 연결 시간 초과"));
+      }, 5000);
+      ws.onopen = () => { clearTimeout(timer); resolve(); };
+      ws.onerror = () => {
+        clearTimeout(timer);
+        if (activeWs === ws) activeWs = null;
+        try { ws.close(); } catch {}
+        reject(new Error("CDP WebSocket 연결 실패"));
+      };
+    });
+    // 앱을 껐다 켜면 예전 소켓이 닫힌다. 닫힌 소켓을 붙잡고 있지 않도록 비운다.
+    ws.onclose = () => { if (activeWs === ws) activeWs = null; };
+
+    activeWs = ws;
+    return ws;
+  })();
+
+  try {
+    return await connectingWsPromise;
+  } finally {
+    connectingWsPromise = null;
+  }
 }
 
 /** timeoutMs: 페이지 안에서 오래 도는 스크립트(썸네일 순회, 대용량 이미지 추출)는 넉넉히 넘긴다. */

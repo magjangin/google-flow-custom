@@ -13,6 +13,12 @@ namespace google_flow_custom
             InitializeComponent();
         }
 
+        protected override void OnClosing(WindowClosingEventArgs e)
+        {
+            base.OnClosing(e);
+            _isClosed = !e.Cancel;
+        }
+
         protected override void OnClosed(EventArgs e)
         {
             _isClosed = true;
@@ -40,6 +46,7 @@ namespace google_flow_custom
         // (XAML에 Source를 정적으로 두지 않는 이유 — youtube studio custom 깜빡임 버그 기록 참고)
         private async void WebView_OnAdapterCreated(object? sender, WebViewAdapterEventArgs e)
         {
+            if (_isClosed) return;
             try
             {
                 await GoogleFlowWebView.ConfigureCoreAsync(WebView);
