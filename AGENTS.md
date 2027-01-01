@@ -1,6 +1,6 @@
 # google flow custom (AGENTS.md)
 
-Google Flow(`https://flow.google.com/`)를 독립 창으로 실행하는 Avalonia WebView2 뷰어(`Scripts/flow-custom.js` 주입)와 CDP(`9334`) 기반 MCP 서버(`mcp/index.mjs` v1.3.11) 프로젝트입니다.
+Google Flow(`https://flow.google.com/`)를 독립 창으로 실행하는 Avalonia WebView2 뷰어(`Scripts/flow-custom.js` 주입)와 CDP(`9334`) 기반 MCP 서버(`mcp/index.mjs` v1.3.12) 프로젝트입니다.
 기술 스택은 .NET 10, Avalonia 12.2.2, `Avalonia.Controls.WebView` 12.1.2, `Microsoft.Web.WebView2` 1.0.3124.44이며, 게임 모드가 아닌 앱/도구이므로 Build ID·Mono/Il2Cpp는 해당 없습니다.
 원격 저장소는 `origin`(GitHub 공개 `main`)과 `local`(`H:\local-repos\google flow custom.git`)이며, 2026-12-15 기준 홈 `프로젝트` 탭 자동 전환, `npm test` 9종 및 실기 라이브 검증을 통과했습니다.
 
@@ -33,6 +33,6 @@ Google Flow(`https://flow.google.com/`)를 독립 창으로 실행하는 Avaloni
 |---|---|
 | [architecture-and-setup.md](docs/handover/architecture-and-setup.md) | 프로젝트 개요, 2026-11-25 초기 실측, 설계 의도, 핵심 파일, Dead Ends, DOM 확인·빌드 상세 ([README.md](README.md) 포함) |
 | [mcp-features-and-ui.md](docs/handover/mcp-features-and-ui.md) | 2026-12-06~15 영상 생성, Nano Banana 3/2K/투명 배경, 레이어 분리(`flow_*_layer`), 홈 `프로젝트` 탭 자동 전환 상세 |
-| [typography-pipeline.md](docs/handover/typography-pipeline.md) | `flow_generate_typography`, 한글·일본어 보호, `FACE_RULE`, 애니 로고 모드, 정책 필터 순화(`safety.mjs`), 1:1/16:9 실전 규칙 |
+| [typography-pipeline.md](docs/handover/typography-pipeline.md) | `flow_generate_typography`(프롬프트 글은 `mcp/tools/typography_prompt.mjs`, 창 조작은 `typography.mjs`), 한글·일본어 보호, `FACE_RULE`, 애니 로고 모드, 정책 필터 순화(`safety.mjs`), 1:1/16:9 실전 규칙 |
 | [watermark-removal.md](docs/handover/watermark-removal.md) | `Scripts/remove_watermark.py`, 고정 위치·고리 별 감지, 2K/RGBA 알파 복원, `adb-mcp` 호환성 상세 |
 | [audit-2026-11-28.md](docs/handover/audit-2026-11-28.md) | 2026-11-28 2차 전체 감사 버그·병목 수정, 보안 점검, 회귀·MCP 실호출 검증 절차 |

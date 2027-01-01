@@ -1,24 +1,10 @@
 // 사용: node mcp/scripts/check_typography_prompt.mjs [제목]
-// index.mjs에서 handleFlowGenerateTypography만 떼어내 Flow 없이(크레딧 없이) 배치별 프롬프트의
+// handleFlowGenerateTypography를 Flow 없이(크레딧 없이) 배치별 프롬프트의
 // 위치 문장과 크기·여백 문장을 출력한다. 프롬프트 규칙을 고친 뒤 방향 충돌이 없는지 확인하는 용도.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { sanitizePolicyTerms } from "../safety.mjs";
+import { handleFlowGenerateTypography } from "../tools/typography.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const src = readFileSync(join(here, "..", "tools", "typography.mjs"), "utf8");
-const start = src.indexOf("async function handleFlowGenerateTypography");
-if (start < 0) throw new Error("handleFlowGenerateTypography를 찾지 못했습니다.");
-let depth = 0;
-let i = src.indexOf("{", src.indexOf(")", start));
-for (; i < src.length; i++) {
-  if (src[i] === "{") depth++;
-  else if (src[i] === "}" && --depth === 0) break;
-}
-const fnSrc = src.slice(start, i + 1);
-const handleFlowType = async () => ({ stub: true }); // 실제 Flow 입력 대신
-const fn = new Function("handleFlowType", "sanitizePolicyTerms", `${fnSrc}; return handleFlowGenerateTypography;`)(handleFlowType, sanitizePolicyTerms);
+const flow = { type: async () => ({ stub: true }) }; // 실제 Flow 입력 대신
+const fn = (args) => handleFlowGenerateTypography(args, flow);
 
 const title = process.argv[2] || "드림모드";
 const cases = [

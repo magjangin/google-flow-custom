@@ -5,12 +5,10 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sanitizePolicyTerms } from "../safety.mjs";
+import { handleFlowGenerateTypography } from "../tools/typography.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const src = [
-  readFileSync(join(here, "..", "tools", "media_gen.mjs"), "utf8"),
-  readFileSync(join(here, "..", "tools", "typography.mjs"), "utf8")
-].join("\n");
+const src = readFileSync(join(here, "..", "tools", "media_gen.mjs"), "utf8");
 
 function extractFn(name) {
   const sig = `function ${name}`;
@@ -59,12 +57,7 @@ const stubConfigure = async (cfg) => {
   return { content: [{ type: "text", text: JSON.stringify({ success: true, cfg }) }] };
 };
 const stubType = async (args) => ({ stub: true, ...args });
-const handleTypo = new Function(
-  "handleFlowConfigureSettings",
-  "handleFlowType",
-  "sanitizePolicyTerms",
-  `${extractFn("handleFlowGenerateTypography")}; return handleFlowGenerateTypography;`
-)(stubConfigure, stubType, sanitizePolicyTerms);
+const handleTypo = (args) => handleFlowGenerateTypography(args, { configure: stubConfigure, type: stubType });
 
 const typoRes = await handleTypo({ title: "아기상어", submit: true });
 const typoJson = JSON.parse(typoRes.content[0].text);

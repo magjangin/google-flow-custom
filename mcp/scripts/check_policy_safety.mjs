@@ -1,9 +1,6 @@
 // 사용: node mcp/scripts/check_policy_safety.mjs
 // Google Flow 정책 필터 오탐 완화 유틸(safety.mjs) 및 타이포그래피 프롬프트 안전화 동작을 검증한다.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   stripPngMetadata,
   buildNeutralUploadName,
@@ -12,6 +9,7 @@ import {
   sanitizePolicyTerms,
   detectPolicyBlock
 } from "../safety.mjs";
+import { handleFlowGenerateTypography } from "../tools/typography.mjs";
 
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -126,20 +124,7 @@ function listChunks(pngBuf) {
 
 // 5. handleFlowGenerateTypography integration (default color, bleeding wording, title/subtitle preservation)
 {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const src = readFileSync(join(here, "..", "tools", "typography.mjs"), "utf8");
-  const start = src.indexOf("async function handleFlowGenerateTypography");
-  let depth = 0;
-  let i = src.indexOf("{", src.indexOf(")", start));
-  for (; i < src.length; i++) {
-    if (src[i] === "{") depth++;
-    else if (src[i] === "}" && --depth === 0) break;
-  }
-  const fnSrc = src.slice(start, i + 1);
-  const handleFlowType = async () => ({ stub: true });
-  const attachReferenceAssets = async (names) => names.map(name => ({ name, ok: true, stub: true }));
-  const fn = new Function("handleFlowType", "attachReferenceAssets", "sanitizePolicyTerms",
-    `${fnSrc}; return handleFlowGenerateTypography;`)(handleFlowType, attachReferenceAssets, sanitizePolicyTerms);
+  const fn = (args) => handleFlowGenerateTypography(args, { type: async () => ({ stub: true }) });
 
   const def = JSON.parse((await fn({ title: "TEST SONG", submit: false })).content[0].text);
   assert.equal(/blood/i.test(def.themeColor), false);
