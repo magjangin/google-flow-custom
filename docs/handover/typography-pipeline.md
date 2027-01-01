@@ -72,7 +72,7 @@
 
 ## 14. 타이포그래피 위치·여백 지시 충돌 수정 (2026-11-28)
 - **증상:** Your Reality(DDLC 모니카) 썸네일에 하단 배치(기본값)로 생성했더니 타이틀이 가운데가 아니라 **왼쪽 아래 구석**에 붙음.
-- **원인 (`mcp/index.mjs` `handleFlowGenerateTypography`):**
+- **원인 (`mcp/tools/typography_prompt.mjs` `buildTypographyPrompt`):**
   1. 크기 문장 뒤에 붙는 여백 문장이 배치와 상관없이 항상 `"the title must remain strictly elevated high in the upper headroom"` → 하단 배치 문장과 정면 충돌.
   2. 하단 배치 문장(`lower wide foreground across the bottom edge`)에 **가운데 정렬 지시가 없었음**.
   3. `slim`/`singleLine` 크기 문장이 항상 `near the top border`.
@@ -100,19 +100,19 @@
 ## 17. 얼굴 보호 규칙 — 몸은 겹쳐도 되고 얼굴만 절대 가리지 않기 (2026-11-28 사용자 결정)
 - **배경:** 드림모드 테스트에서 타이틀이 캐릭터 다리를 일부 가렸는데, 사용자 판단은 "상체·하체 가리는 건 괜찮다. 얼굴을 가리면 안 된다."
 - **이전 규칙:** 하단은 "모든 캐릭터의 얼굴과 **상체** 아래", 상단은 "머리·머리카락·귀·**어깨**·모자 위 15-20% 여백", 마지막에 "캐릭터에 **닿지** 말 것" → 몸 전체를 피하라는 지시라 자리가 부족하고 정작 중요한 것(얼굴)이 묻힘.
-- **현재 규칙 (`mcp/index.mjs` `FACE_RULE` 상수, 모든 배치에 공통):**
+- **현재 규칙 (`mcp/tools/typography_prompt.mjs` `FACE_RULE` 상수, 모든 배치에 공통):**
   > the title may freely overlap characters' bodies (torso, arms, hands, legs, clothing, or the ends of long hair), but it must NEVER cover, cross, or touch any character's face (forehead, eyes, nose, mouth, cheeks, chin). Every face must remain 100% fully visible with a clear gap around it.
   - 하단: "바닥 쪽, 좌우 구석으로 밀리지 않기, 몸·다리와는 겹쳐도 됨" + FACE_RULE
   - 상단: "천장 쪽, 얼굴 위, 모자·머리카락과는 겹쳐도 됨" + FACE_RULE
   - 그 외(사용자 지정 위치 문구): FACE_RULE만
   - 크기 문장 끝: "never ... touch any character's **face**" (예전 "touch the character")
-- **확인 방법:** `node mcp/scripts/check_typography_prompt.mjs` — Flow 없이 `handleFlowGenerateTypography` 함수만 떼어내(`handleFlowType`은 가짜로) 배치별 프롬프트의 위치·여백 문장을 출력해 비교. 프롬프트 규칙을 고친 뒤 항상 돌려 볼 것(크레딧 안 듦). 하단/상단/기타/slim+하단 4가지 모두 얼굴 규칙이 같은 문장으로 들어가고 방향 충돌 없음을 확인.
+- **확인 방법:** `node mcp/scripts/check_typography_prompt.mjs` — Flow 없이 `buildTypographyPrompt`를 바로 불러 배치별 프롬프트의 위치·여백 문장을 출력해 비교. 프롬프트 규칙을 고친 뒤 항상 돌려 볼 것(크레딧 안 듦). 하단/상단/기타/slim+하단 4가지 모두 얼굴 규칙이 같은 문장으로 들어가고 방향 충돌 없음을 확인.
 - **규칙:** 여백·겹침 관련 문장을 새로 넣을 때는 `FACE_RULE`을 고치거나 거기에 이어 붙일 것. 배치 분기마다 따로 "피하라" 문장을 늘리지 말 것(충돌의 원인).
 
 ## 18. 애니 로고 모드 — 글자 하나를 테마 아이콘으로 바꾸는 "네이티브 네이밍 센스" (2026-12-02 사용자 결정)
 - **배경:** Muse Dash × 요괴워치 「게라게라포의 노래」 썸네일에서 사용자가 요괴워치 공식 로고풍 배너(`CUSTOM CHART`의 O → 지바냥 얼굴, A → 위스퍼 얼굴)를 레퍼런스로 줌. 판단: **애니/게임 원작 캐릭터 썸네일은 네온 리듬게임 로고가 아니라 원작 로고처럼 해야 알잘딱.** 닌자 테마라면 수리검을 A·B·O 같은 닫힌 글자 자리에 넣는 식.
 - **기존 문제:** 한국어 모드는 ① 카운터 장식 전면 금지(6절) ② 영문 서브타이틀을 손글씨/모던 로고로 바꿈(8절) ③ 네온 글로우·베벨 고정 → 레퍼런스와 정반대. 그래서 그날은 도구 대신 프롬프트를 손으로 써서 생성함.
-- **추가된 파라미터 (`mcp/index.mjs` `handleFlowGenerateTypography`):**
+- **추가된 파라미터 (`mcp/tools/typography_prompt.mjs` `buildTypographyPrompt`):**
   - `designMode`: `anime` | `neon` | `auto`(기본). `auto`는 `stylePrompt`/`inferenceReasoning`/`symbolIdea`에 anime·manga·cartoon·chibi·애니·만화·요괴·yo-kai가 있으면 anime.
     - anime 글자 스타일: 둥글고 두꺼운 카툰 글자, 그라데이션+하프톤, 흰 외곽 스트로크+진한 최외곽선, 셀 셰이딩 하이라이트, 통통 튀는 기울기, **네온·베벨 없음**. 색 기본값 `sunny yellow-to-orange`(사용자가 `themeColor`를 주면 그것).
     - anime + 영문 서브타이틀은 `subtitleStyle: auto`여도 메인과 같은 로고풍(`matching`)으로.

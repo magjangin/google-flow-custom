@@ -1,24 +1,12 @@
 // 사용: node mcp/scripts/check_anime_typography_prompt.mjs
 // 애니 로고 모드(designMode: anime)의 글자→아이콘 치환 문장을 Flow 없이(크레딧 없이) 출력한다.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { sanitizePolicyTerms } from "../safety.mjs";
+import { handleFlowGenerateTypography } from "../tools/typography.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const src = readFileSync(join(here, "..", "tools", "typography.mjs"), "utf8");
-const start = src.indexOf("async function handleFlowGenerateTypography");
-let depth = 0;
-let i = src.indexOf("{", src.indexOf(")", start));
-for (; i < src.length; i++) {
-  if (src[i] === "{") depth++;
-  else if (src[i] === "}" && --depth === 0) break;
-}
-const fnSrc = src.slice(start, i + 1);
-const handleFlowType = async () => ({ stub: true });
-const attachReferenceAssets = async (names) => names.map(name => ({ name, ok: true, stub: true }));
-const fn = new Function("handleFlowType", "attachReferenceAssets", "sanitizePolicyTerms",
-  `${fnSrc}; return handleFlowGenerateTypography;`)(handleFlowType, attachReferenceAssets, sanitizePolicyTerms);
+const flow = {
+  type: async () => ({ stub: true }),
+  attach: async (names) => names.map(name => ({ name, ok: true, stub: true }))
+};
+const fn = (args) => handleFlowGenerateTypography(args, flow);
 
 const cases = [
   ["한글 + 요괴워치 (명시 아이콘 + 레퍼런스)", {
