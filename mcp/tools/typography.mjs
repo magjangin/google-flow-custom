@@ -1,4 +1,4 @@
-import { handleFlowType } from "./basic.mjs";
+import { handleFlowType, replyError } from "./basic.mjs";
 import { attachReferenceAssets, handleFlowConfigureSettings } from "./settings.mjs";
 import { buildTypographyPrompt } from "./typography_prompt.mjs";
 
@@ -26,12 +26,13 @@ export async function handleFlowGenerateTypography(args, flow = FLOW) {
   // 참조 이미지 칩 첨부 (2026-12-02 실측: 업로드만으로는 프롬프트에 안 붙어서 "소재 추가" 메뉴로 직접 붙여야 했음)
   const attachRes = built.refList.length ? await flow.attach(built.refList) : null;
   const typeRes = await flow.type({ selector: ".ProseMirror", text: built.prompt, submit });
+  const failure = replyError(typeRes);
   return {
     content: [{
       type: "text",
       text: JSON.stringify({
-        status: "success",
-        message: (built.isTransparent ? "[트루 투명 배경 PNG 모드] " : "") + (built.isAnimeMode ? "[애니 로고 모드: 글자→테마 아이콘 치환] " : "") + (built.isKoreanMode
+        status: failure ? "error" : "success",
+        message: failure ?? (built.isTransparent ? "[트루 투명 배경 PNG 모드] " : "") + (built.isAnimeMode ? "[애니 로고 모드: 글자→테마 아이콘 치환] " : "") + (built.isKoreanMode
           ? "한국어 한글 글자 왜곡 방지 및 철자 100% 일치 강화 타이포그래피 프롬프트가 주입되었습니다."
           : built.isJapaneseMode
             ? "일본어(히라가나·가타카나·한자·탁점/반탁점) 정밀 보호 타이포그래피 프롬프트가 주입되었습니다."

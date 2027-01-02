@@ -1,32 +1,10 @@
 // 사용: node mcp/scripts/check_image_defaults.mjs
 // 타이포그래피 기본 4개, 이미지 합성 기본 4개(16:9), 리듬게임 자켓 기본 직사각형(16:9) 4개 + 정사각형(1:1) 4개 검증.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { sanitizePolicyTerms } from "../safety.mjs";
+import { handleFlowGenerateImage, resolveImageGenerationPlan as resolvePlan } from "../tools/media_gen.mjs";
 import { handleFlowGenerateTypography } from "../tools/typography.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const src = readFileSync(join(here, "..", "tools", "media_gen.mjs"), "utf8");
-
-function extractFn(name) {
-  const sig = `function ${name}`;
-  const start = src.indexOf(sig);
-  if (start < 0) throw new Error(`${name} 함수를 찾지 못했습니다.`);
-  const asyncStart = src.lastIndexOf("async ", start);
-  const fnStart = (asyncStart >= 0 && start - asyncStart === 6) ? asyncStart : start;
-  let depth = 0;
-  let i = src.indexOf("{", src.indexOf(")", start));
-  for (; i < src.length; i++) {
-    if (src[i] === "{") depth++;
-    else if (src[i] === "}" && --depth === 0) break;
-  }
-  return src.slice(fnStart, i + 1);
-}
-
 // 1) resolveImageGenerationPlan 검증
-const resolvePlan = new Function(`${extractFn("resolveImageGenerationPlan")}; return resolveImageGenerationPlan;`)();
 
 const compositePlan = resolvePlan({ taskType: "composite" });
 assert.equal(compositePlan.taskType, "composite");
@@ -78,14 +56,7 @@ const stubImgType = async (args) => {
   return { stub: true };
 };
 const stubAttach = async (names) => names.map(name => ({ name, ok: true }));
-const handleImg = new Function(
-  "resolveImageGenerationPlan",
-  "handleFlowConfigureSettings",
-  "attachReferenceAssets",
-  "handleFlowType",
-  "sanitizePolicyTerms",
-  `${extractFn("handleFlowGenerateImage")}; return handleFlowGenerateImage;`
-)(resolvePlan, stubImgConfigure, stubAttach, stubImgType, sanitizePolicyTerms);
+const handleImg = (args) => handleFlowGenerateImage(args, { configure: stubImgConfigure, attach: stubAttach, type: stubImgType });
 
 const jacketRes = await handleImg({
   prompt: "rhythm game album jacket illustration",

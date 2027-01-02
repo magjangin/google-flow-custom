@@ -1,13 +1,18 @@
 import { getActiveWs, sendCdp } from "../lib/cdp.mjs";
 import { handleFlowClick } from "./basic.mjs";
-import { handleFlowDownloadImages } from "./downloads.mjs";
 import {
   selectTargetLayer,
   ensureEditPage,
   readSegmentsOnce,
   waitForSegmentsReady,
   clickSegmentBoxByIndex,
-  waitForLayerActionComplete
+  waitForLayerActionComplete,
+  readHistorySrc,
+  clickStep,
+  actionTimeout,
+  actionStatus,
+  downloadResultImage,
+  sleep
 } from "./layers_core.mjs";
 
 export function computeSegmentDragDelta({
@@ -207,6 +212,95 @@ export async function readTransformBoxState(ws) {
   return res?.result?.value || null;
 }
 
+const given = (v) => v !== undefined && v !== null;
+const MOVE_KEYS = ["targetX", "targetY", "targetXRatio", "targetYRatio", "dx", "dy", "dxRatio", "dyRatio"];
+const SPEC_KEYS = ["layerIndex", "label", "occurrence", ...MOVE_KEYS, "anchor", "scale", "rotateDeg"];
+
+const pick = (from, keys) => Object.fromEntries(keys.map(k => [k, from[k]]));
+
+/** 좌표 이동. 1픽셀도 안 움직이면 끌지 않는다. */
+async function dragToTarget(ws, tb, spec) {
+  if (!MOVE_KEYS.some(k => given(spec[k]))) return null;
+  const calc = computeSegmentDragDelta({
+    ...pick(tb, ["boundsRect", "tboxRect", "naturalSize"]),
+    ...pick(spec, MOVE_KEYS),
+    anchor: spec.anchor || "center"
+  });
+  const moved = Math.abs(calc.screenDx) >= 1 || Math.abs(calc.screenDy) >= 1;
+  if (moved) {
+    const { x, y } = tb.safeDragPoint;
+    await dispatchSmoothDrag(ws, { startX: x, startY: y, endX: x + calc.screenDx, endY: y + calc.screenDy });
+    await sleep(300);
+  }
+  return { calc, moved };
+}
+
+/** 오른쪽 아래 손잡이를 끌어 크기를 바꾼다. */
+async function dragScale(ws, tb, scale) {
+  if (!tb.cornerBRRect) return null;
+  const calc = computeCornerScaleDrag({ tboxRect: tb.tboxRect, scale });
+  const x = Math.round(tb.cornerBRRect.left + tb.cornerBRRect.width / 2);
+  const y = Math.round(tb.cornerBRRect.top + tb.cornerBRRect.height / 2);
+  await dispatchSmoothDrag(ws, { startX: x, startY: y, endX: x + calc.screenDx, endY: y + calc.screenDy });
+  await sleep(300);
+  return calc;
+}
+
+/** 회전 손잡이를 원을 그리며 끈다. */
+async function dragRotate(ws, tb, rotateDeg) {
+  if (!tb.rotateHandleRect) return null;
+  const calc = computeRotateDrag({ tboxRect: tb.tboxRect, handleRect: tb.rotateHandleRect, rotateDeg });
+  await dispatchPathDrag(ws, calc.points);
+  await sleep(300);
+  return { rotateDeg: calc.rotateDeg, radius: calc.radius };
+}
+
+const roundRect = (r) => ({ x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) });
+
+/** 레이어 하나를 골라 이동 → 크기 → 회전 순서로 바꾸고, 바뀌었으면 '완료'를 눌러 변경사항으로 올린다. */
+async function moveOneLayer(ws, layers, spec) {
+  const target = selectTargetLayer(layers, { layerIndex: spec.layerIndex, label: spec.label, occurrence: spec.occurrence ?? 1 });
+  await clickSegmentBoxByIndex(ws, target.index);
+  await sleep(250);
+
+  let tb = await readTransformBoxState(ws);
+  if (!tb || !tb.safeDragPoint) {
+    throw new Error(`세그먼트 [${target.index}] (${target.label})의 .transform-box 드래그 시작점을 찾지 못했습니다.`);
+  }
+  const beforeRect = roundRect(tb.tboxRect);
+
+  const drag = await dragToTarget(ws, tb, spec);
+  let scaleCalc = null;
+  if (given(spec.scale) && Math.abs(Number(spec.scale) - 1) > 0.01) {
+    tb = await readTransformBoxState(ws) || tb;
+    scaleCalc = await dragScale(ws, tb, spec.scale);
+  }
+  let rotateCalc = null;
+  if (given(spec.rotateDeg) && Math.abs(Number(spec.rotateDeg)) > 0.5) {
+    tb = await readTransformBoxState(ws) || tb;
+    rotateCalc = await dragRotate(ws, tb, spec.rotateDeg);
+  }
+
+  const afterTb = await readTransformBoxState(ws);
+  const didTransform = Boolean(drag?.moved || scaleCalc || rotateCalc);
+  let doneClick = null;
+  if (didTransform) {
+    doneClick = await handleFlowClick({ selector: ".cdk-overlay-pane button.done-button" });
+    await sleep(350);
+  }
+
+  return {
+    targetLayer: target,
+    didTransform,
+    dragCalc: drag?.calc ?? null,
+    scaleCalc,
+    rotateCalc,
+    beforeRect,
+    afterRect: afterTb?.tboxRect ? roundRect(afterTb.tboxRect) : null,
+    doneClick
+  };
+}
+
 /**
  * [세그먼트 이동·배치 전용] Nano Banana 3 세그먼트(레이어)를 지정한 좌표(원본 픽셀/0~1 비율/상대 오프셋)로
  * 드래그 이동(및 선택적 크기 조절·회전)한 뒤, 변경사항을 적용해 빈 자리는 자동 인페인팅 복원하고 새 위치에 합성한다.
@@ -215,20 +309,6 @@ export async function readTransformBoxState(ws) {
 export async function handleFlowMoveLayer(args = {}) {
   const {
     moves,
-    layerIndex,
-    label,
-    occurrence = 1,
-    targetX,
-    targetY,
-    targetXRatio,
-    targetYRatio,
-    dx,
-    dy,
-    dxRatio,
-    dyRatio,
-    anchor = "center",
-    scale,
-    rotateDeg,
     applyChanges = true,
     wait = true,
     timeoutMs = 90000,
@@ -240,177 +320,40 @@ export async function handleFlowMoveLayer(args = {}) {
     tileIndex,
     tileQuery
   } = args;
-
-  const moveSpecs = Array.isArray(moves) && moves.length > 0
-    ? moves
-    : [{
-      layerIndex,
-      label,
-      occurrence,
-      targetX,
-      targetY,
-      targetXRatio,
-      targetYRatio,
-      dx,
-      dy,
-      dxRatio,
-      dyRatio,
-      anchor,
-      scale,
-      rotateDeg
-    }];
+  const moveSpecs = Array.isArray(moves) && moves.length > 0 ? moves : [pick(args, SPEC_KEYS)];
 
   const ws = await getActiveWs();
   await ensureEditPage(ws, { tileIndex, tileQuery });
   const segState = await waitForSegmentsReady(ws, 25000);
-
-  const initialHistRes = await sendCdp(ws, "Runtime.evaluate", {
-    expression: `(document.querySelector('flow-editor-history-step-image img')?.src || '')`,
-    returnByValue: true
-  });
-  const initialHistSrc = initialHistRes?.result?.value || "";
+  const initialHistSrc = await readHistorySrc(ws);
 
   const moveResults = [];
-
-  for (let i = 0; i < moveSpecs.length; i++) {
-    const spec = moveSpecs[i];
-    const currentSegs = i === 0 ? segState.layers : (await readSegmentsOnce(ws)).layers;
-    const target = selectTargetLayer(currentSegs, {
-      layerIndex: spec.layerIndex,
-      label: spec.label,
-      occurrence: spec.occurrence ?? 1
-    });
-
-    await clickSegmentBoxByIndex(ws, target.index);
-    await new Promise(r => setTimeout(r, 250));
-
-    let tb = await readTransformBoxState(ws);
-    if (!tb || !tb.safeDragPoint) {
-      throw new Error(`세그먼트 [${target.index}] (${target.label})의 .transform-box 드래그 시작점을 찾지 못했습니다.`);
-    }
-
-    const beforeRect = tb.tboxRect;
-    let dragCalc = null;
-    let scaleCalc = null;
-    let rotateCalc = null;
-    let didTransform = false;
-
-    // 1) 좌표 이동 드래그
-    const hasMoveParam = [spec.targetX, spec.targetY, spec.targetXRatio, spec.targetYRatio, spec.dx, spec.dy, spec.dxRatio, spec.dyRatio]
-      .some(v => v !== undefined && v !== null);
-    if (hasMoveParam) {
-      dragCalc = computeSegmentDragDelta({
-        boundsRect: tb.boundsRect,
-        tboxRect: tb.tboxRect,
-        naturalSize: tb.naturalSize,
-        targetX: spec.targetX,
-        targetY: spec.targetY,
-        targetXRatio: spec.targetXRatio,
-        targetYRatio: spec.targetYRatio,
-        dx: spec.dx,
-        dy: spec.dy,
-        dxRatio: spec.dxRatio,
-        dyRatio: spec.dyRatio,
-        anchor: spec.anchor || "center"
-      });
-      if (Math.abs(dragCalc.screenDx) >= 1 || Math.abs(dragCalc.screenDy) >= 1) {
-        await dispatchSmoothDrag(ws, {
-          startX: tb.safeDragPoint.x,
-          startY: tb.safeDragPoint.y,
-          endX: tb.safeDragPoint.x + dragCalc.screenDx,
-          endY: tb.safeDragPoint.y + dragCalc.screenDy
-        });
-        await new Promise(r => setTimeout(r, 300));
-        didTransform = true;
-      }
-    }
-
-    // 2) 선택적 크기 조절 (scale)
-    if (spec.scale !== undefined && spec.scale !== null && Math.abs(Number(spec.scale) - 1) > 0.01) {
-      tb = await readTransformBoxState(ws) || tb;
-      if (tb.cornerBRRect) {
-        scaleCalc = computeCornerScaleDrag({ tboxRect: tb.tboxRect, scale: spec.scale });
-        const hx = Math.round(tb.cornerBRRect.left + tb.cornerBRRect.width / 2);
-        const hy = Math.round(tb.cornerBRRect.top + tb.cornerBRRect.height / 2);
-        await dispatchSmoothDrag(ws, {
-          startX: hx,
-          startY: hy,
-          endX: hx + scaleCalc.screenDx,
-          endY: hy + scaleCalc.screenDy
-        });
-        await new Promise(r => setTimeout(r, 300));
-        didTransform = true;
-      }
-    }
-
-    // 3) 선택적 회전 (rotateDeg)
-    if (spec.rotateDeg !== undefined && spec.rotateDeg !== null && Math.abs(Number(spec.rotateDeg)) > 0.5) {
-      tb = await readTransformBoxState(ws) || tb;
-      if (tb.rotateHandleRect) {
-        rotateCalc = computeRotateDrag({
-          tboxRect: tb.tboxRect,
-          handleRect: tb.rotateHandleRect,
-          rotateDeg: spec.rotateDeg
-        });
-        await dispatchPathDrag(ws, rotateCalc.points);
-        await new Promise(r => setTimeout(r, 300));
-        didTransform = true;
-      }
-    }
-
-    const afterTb = await readTransformBoxState(ws);
-
-    // 4) 드래그 완료 플로팅 바의 '완료'(.cdk-overlay-pane button.done-button) 클릭 → 변경사항 큐 등록
-    let doneClick = null;
-    if (didTransform) {
-      doneClick = await handleFlowClick({ selector: ".cdk-overlay-pane button.done-button" });
-      await new Promise(r => setTimeout(r, 350));
-    }
-
-    moveResults.push({
-      targetLayer: target,
-      didTransform,
-      dragCalc,
-      scaleCalc,
-      rotateCalc: rotateCalc ? { rotateDeg: rotateCalc.rotateDeg, radius: rotateCalc.radius } : null,
-      beforeRect: { x: Math.round(beforeRect.left), y: Math.round(beforeRect.top), width: Math.round(beforeRect.width), height: Math.round(beforeRect.height) },
-      afterRect: afterTb?.tboxRect
-        ? { x: Math.round(afterTb.tboxRect.left), y: Math.round(afterTb.tboxRect.top), width: Math.round(afterTb.tboxRect.width), height: Math.round(afterTb.tboxRect.height) }
-        : null,
-      doneClick
-    });
+  for (const spec of moveSpecs) {
+    // 하나를 옮기면 번호가 바뀔 수 있어 두 번째부터는 목록을 다시 읽는다
+    const layers = moveResults.length === 0 ? segState.layers : (await readSegmentsOnce(ws)).layers;
+    moveResults.push(await moveOneLayer(ws, layers, spec));
   }
 
   let applyClick = null;
   let waitResult = null;
   let downloadResult = null;
-
   if (applyChanges && moveResults.some(r => r.didTransform)) {
-    await new Promise(r => setTimeout(r, 300));
-    applyClick = await handleFlowClick({ selector: "button.submit-label-button" });
-
+    await sleep(300);
+    applyClick = await clickStep("button.submit-label-button", "변경사항 적용");
     if (wait) {
       waitResult = await waitForLayerActionComplete(ws, {
         initialHistSrc,
-        timeoutMs: Math.min(Math.max(Number(timeoutMs) || 90000, 5000), 180000),
+        timeoutMs: actionTimeout(timeoutMs),
         expectExtractSnackbar: false
       });
-
-      if (download && waitResult.completed) {
-        const dlName = filename || `${prefix}_01.png`;
-        const dlRes = await handleFlowDownloadImages({
-          filename: dlName,
-          autoNamed: !filename,
-          limit: 1,
-          deleteOriginal,
-          skipWatermarkRemoval
-        });
-        try {
-          downloadResult = JSON.parse(dlRes.content[0].text);
-        } catch {
-          downloadResult = dlRes;
-        }
-      }
+    }
+    if (download && waitResult?.completed) {
+      downloadResult = await downloadResultImage({
+        filename: filename || `${prefix}_01.png`,
+        autoNamed: !filename,
+        deleteOriginal,
+        skipWatermarkRemoval
+      });
     }
   }
 
@@ -418,7 +361,7 @@ export async function handleFlowMoveLayer(args = {}) {
     content: [{
       type: "text",
       text: JSON.stringify({
-        status: waitResult?.policyBlocked ? "policy_blocked" : (waitResult?.timedOut ? "timeout" : "success"),
+        status: actionStatus(waitResult),
         message: applyChanges
           ? `${moveResults.length}개 세그먼트 이동 및 변경사항 적용을 완료했습니다.`
           : `${moveResults.length}개 세그먼트 이동을 변경사항 큐에 등록했습니다 (미적용 상태).`,

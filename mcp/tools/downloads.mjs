@@ -2,19 +2,48 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DOWNLOADS_DIR, getActiveWs, sendCdp, safeFileName, nextNumberedName, saveDownload, runWatermarkRemover, isSafeExternalMediaUrl } from "../lib/cdp.mjs";
 
-export async function handleFlowDownloadVideos(args = {}) {
-  const ws = await getActiveWs();
-  const filenames = args?.filenames || [];
-  const filename = args?.filename || args?.outputName;
-  const prefix = args?.prefix || "Flow_Video";
-  const limit = Math.max(1, Math.min(100, Math.round(Number(args?.limit) || 20)));
-  const useTimestamp = args?.useTimestamp === true;
+/** 도구 답을 MCP 형식(JSON 글 한 덩이)으로 감싼다. */
+function jsonReply(body) {
+  return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
+}
 
-  if (!existsSync(DOWNLOADS_DIR)) {
-    mkdirSync(DOWNLOADS_DIR, { recursive: true });
+/** 이름 관련 인자를 한 번만 풀어 둔다. filenames는 여러 장일 때의 이름, filename은 한 장일 때의 이름이다. */
+function readNaming(args, defaultPrefix) {
+  return {
+    filenames: args?.filenames || [],
+    filename: args?.filename || args?.outputName,
+    prefix: args?.prefix || defaultPrefix,
+    useTimestamp: args?.useTimestamp === true // 타임스탬프 난수는 명시 요청 시에만
+  };
+}
+
+/** 저장할 이름을 정한다. chosen은 사용자가 직접 정한 이름인지(같은 이름이면 덮어쓴다)를 뜻한다. */
+function pickFileName(naming, index, total, ext) {
+  const { filenames, filename, prefix, useTimestamp } = naming;
+  const single = total === 1 && filename;
+  const basePrefix = filename ? filename.replace(/\.[^.\\/]+$/, "") : prefix;
+  let name;
+  if (single) {
+    name = filename;
+  } else if (filenames[index]) {
+    name = filenames[index];
+  } else if (useTimestamp) {
+    name = `${basePrefix}_${Date.now()}_${index + 1}${ext}`;
+  } else {
+    name = nextNumberedName(DOWNLOADS_DIR, basePrefix, index + 1, ext); // 예: BAD_APPLE_01.png
   }
+  name = safeFileName(name);
+  if (!name.toLowerCase().endsWith(ext)) name += ext;
+  return { name, chosen: Boolean(single || filenames[index]) };
+}
 
-  const collectScript = `(async () => {
+function ensureDownloadsDir() {
+  if (!existsSync(DOWNLOADS_DIR)) mkdirSync(DOWNLOADS_DIR, { recursive: true });
+}
+
+/** 화면의 동영상 주소를 모으는 스크립트. 보이는 동영상이 없으면 썸네일을 하나씩 열어 본다. */
+function buildVideoCollectScript(limit) {
+  return `(async () => {
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const collected = [];
     const seen = new Set();
@@ -61,22 +90,85 @@ export async function handleFlowDownloadVideos(args = {}) {
     }
 
     return collected;
-  })()`;
+  })()`
+}
+
+const MAX_REDIRECTS = 5;
+
+/**
+ * 동영상을 직접 받는다. 넘겨주는 주소(리다이렉트)마다 허용 목록을 다시 확인한다.
+ * 받지 못하면 null을 돌려 브라우저 안에서 다시 받게 한다.
+ */
+async function fetchVideoDirectly(src) {
+  let url = src;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    let res;
+    try {
+      res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(30000) });
+      if (res.ok) return Buffer.from(await res.arrayBuffer());
+      await res.body?.cancel().catch(() => {});
+    } catch {
+      return null;
+    }
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (!location || hop === MAX_REDIRECTS) return null;
+    let next;
+    try {
+      next = new URL(location, url).toString();
+    } catch {
+      return null;
+    }
+    if (!isSafeExternalMediaUrl(next)) throw new Error(`허용되지 않는 리다이렉트 대상입니다: ${next}`);
+    url = next;
+  }
+  return null;
+}
+
+/** 브라우저 안에서 받아 base64로 넘겨받는다(blob: 주소이거나 직접 받기에 실패했을 때). */
+async function fetchVideoInPage(ws, src) {
+  const b64Res = await sendCdp(ws, "Runtime.evaluate", {
+    expression: `(async () => {
+      const res = await fetch(${JSON.stringify(src)}, { signal: AbortSignal.timeout(60000) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const blob = await res.blob();
+      return await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    })()`,
+    returnByValue: true,
+    awaitPromise: true
+  }, 120000);
+  const b64 = b64Res?.result?.value;
+  if (!b64) throw new Error("브라우저 fetch 실패");
+  return Buffer.from(b64, "base64");
+}
+
+async function fetchVideo(ws, src) {
+  const isBlobUrl = typeof src === "string" && src.startsWith("blob:");
+  if (!isBlobUrl && !isSafeExternalMediaUrl(src)) {
+    throw new Error(`허용되지 않는 동영상 URL입니다: ${src}`);
+  }
+  return (isBlobUrl ? null : await fetchVideoDirectly(src)) ?? fetchVideoInPage(ws, src);
+}
+
+export async function handleFlowDownloadVideos(args = {}) {
+  const ws = await getActiveWs();
+  const naming = readNaming(args, "Flow_Video");
+  const limit = Math.max(1, Math.min(100, Math.round(Number(args?.limit) || 20)));
+  ensureDownloadsDir();
 
   const evalRes = await sendCdp(ws, "Runtime.evaluate", {
-    expression: collectScript,
+    expression: buildVideoCollectScript(limit),
     returnByValue: true,
     awaitPromise: true
   }, Math.min(300000, 20000 + limit * 11000)); // 썸네일 하나에 최대 약 10.6초(열기 6.25 + 돌아오기 4.3)
 
   const collected = evalRes?.result?.value || [];
   if (!Array.isArray(collected) || collected.length === 0) {
-    return {
-      content: [{
-        type: "text",
-        text: JSON.stringify({ status: "warning", message: "다운로드할 동영상을 화면에서 찾지 못했습니다." }, null, 2)
-      }]
-    };
+    return jsonReply({ status: "warning", message: "다운로드할 동영상을 화면에서 찾지 못했습니다." });
   }
 
   const savedFiles = [];
@@ -84,118 +176,32 @@ export async function handleFlowDownloadVideos(args = {}) {
   for (let i = 0; i < Math.min(collected.length, limit); i++) {
     const item = collected[i];
     try {
-      let buf = null;
-      const isBlobUrl = typeof item.src === "string" && item.src.startsWith("blob:");
-      if (!isBlobUrl && !isSafeExternalMediaUrl(item.src)) {
-        throw new Error(`허용되지 않는 동영상 URL입니다: ${item.src}`);
-      }
-      if (!isBlobUrl) {
-        try {
-          let curUrl = item.src;
-          for (let hop = 0; hop <= 5; hop++) {
-            const res = await fetch(curUrl, { redirect: "manual", signal: AbortSignal.timeout(30000) });
-            if (res.status >= 300 && res.status < 400) {
-              const loc = res.headers.get("location");
-              await res.body?.cancel().catch(() => {});
-              if (!loc || hop === 5) break;
-              const nextUrl = new URL(loc, curUrl).toString();
-              if (!isSafeExternalMediaUrl(nextUrl)) {
-                throw new Error(`허용되지 않는 리다이렉트 대상입니다: ${nextUrl}`);
-              }
-              curUrl = nextUrl;
-              continue;
-            }
-            if (res.ok) {
-              buf = Buffer.from(await res.arrayBuffer());
-            } else {
-              await res.body?.cancel().catch(() => {});
-            }
-            break;
-          }
-        } catch (err) {
-          if (err?.message?.includes("허용되지 않는 리다이렉트")) throw err;
-          /* Node 직접 fetch 실패 시 브라우저 내부 fetch 폴백 */
-        }
-      }
-
-      if (!buf) {
-        const b64Res = await sendCdp(ws, "Runtime.evaluate", {
-          expression: `(async () => {
-            const res = await fetch(${JSON.stringify(item.src)}, { signal: AbortSignal.timeout(60000) });
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            const blob = await res.blob();
-            return await new Promise((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve(String(reader.result).split(',')[1]);
-              reader.onerror = reject;
-              reader.readAsDataURL(blob);
-            });
-          })()`,
-          returnByValue: true,
-          awaitPromise: true
-        }, 120000);
-        const b64 = b64Res?.result?.value;
-        if (!b64) throw new Error("브라우저 fetch 실패");
-        buf = Buffer.from(b64, "base64");
-      }
-
-      const basePrefix = filename ? filename.replace(/\.[^.\\/]+$/, "") : prefix;
-      let fname = "";
-      if (collected.length === 1 && filename) {
-        fname = filename;
-      } else if (filenames && filenames[i]) {
-        fname = filenames[i];
-      } else if (useTimestamp) {
-        fname = `${basePrefix}_${Date.now()}_${i + 1}.mp4`;
-      } else {
-        fname = nextNumberedName(DOWNLOADS_DIR, basePrefix, i + 1, ".mp4");
-      }
-      fname = safeFileName(fname);
-      if (!fname.toLowerCase().endsWith(".mp4")) fname += ".mp4";
-
-      const chosen = Boolean((collected.length === 1 && filename) || filenames[i]);
-      fname = await saveDownload(DOWNLOADS_DIR, fname, buf, chosen, savedFiles.map(f => f.name));
-      const fullPath = join(DOWNLOADS_DIR, fname);
-      savedFiles.push({ name: fname, path: fullPath, width: item.width, height: item.height, sizeBytes: buf.length });
+      const buf = await fetchVideo(ws, item.src);
+      const { name, chosen } = pickFileName(naming, i, collected.length, ".mp4");
+      const saved = await saveDownload(DOWNLOADS_DIR, name, buf, chosen, savedFiles.map(f => f.name));
+      savedFiles.push({ name: saved, path: join(DOWNLOADS_DIR, saved), width: item.width, height: item.height, sizeBytes: buf.length });
     } catch (e) {
       errors.push({ index: i, src: item.src, error: e.message });
     }
   }
 
-  return {
-    content: [{
-      type: "text",
-      text: JSON.stringify({
-        status: savedFiles.length > 0 ? "success" : "warning",
-        message: `${savedFiles.length}개의 동영상을 저장했습니다.`,
-        downloadsDir: DOWNLOADS_DIR,
-        downloadedCount: savedFiles.length,
-        savedFiles,
-        errors: errors.length > 0 ? errors : undefined
-      }, null, 2)
-    }]
-  };
+  return jsonReply({
+    status: savedFiles.length > 0 ? "success" : "warning",
+    message: `${savedFiles.length}개의 동영상을 저장했습니다.`,
+    downloadsDir: DOWNLOADS_DIR,
+    downloadedCount: savedFiles.length,
+    savedFiles,
+    errors: errors.length > 0 ? errors : undefined
+  });
 }
 
-export async function handleFlowDownloadImages(args) {
-  const ws = await getActiveWs();
-  const filenames = args?.filenames || []; // 에이전트가 직접 지정하는 파일명 배열
-  const filename = args?.filename || args?.outputName; // 단일 이미지 파일명 지정 시
-  const prefix = args?.prefix || "Flow_Image";
-  const limit = Math.max(1, Math.min(200, Math.round(Number(args?.limit) || 50)));
-  const deleteOriginal = args?.deleteOriginal !== false; // 기본값 true (워터마크 원본 삭제)
-  const useTimestamp = args?.useTimestamp === true; // 타임스탬프 난수는 명시 요청 시에만
-  const includeAll = args?.includeAll === true; // 상세 편집 화면에서도 전체 레일 이미지 다운로드 시 true
-  const skipWatermarkRemoval = args?.skipWatermarkRemoval === true;
-
-  if (!existsSync(DOWNLOADS_DIR)) {
-    mkdirSync(DOWNLOADS_DIR, { recursive: true });
-  }
-
-  // 1. 브라우저에서 이미지 base64 추출 스크립트 실행
-  // 상세 편집 화면(/edit/)에서는 상단 네비게이션 레일 썸네일(20+장)이 딸려오지 않도록
-  // 기본적으로 현재 편집 중인 최신 메인 이미지(flow-editor-history-step-image img)만 추출한다.
-  const extractScript = `(async () => {
+/**
+ * 화면의 이미지를 PNG(base64)로 뽑는 스크립트.
+ * 상세 편집 화면(/edit/)에서는 상단 네비게이션 레일 썸네일(20+장)이 딸려오지 않도록
+ * 기본적으로 현재 편집 중인 최신 메인 이미지(flow-editor-history-step-image img)만 추출한다.
+ */
+function buildImageExtractScript(limit, includeAll) {
+  return `(async () => {
     const isEditPage = /\\/edit\\//.test(location.pathname);
     let imgs = [];
     if (isEditPage && !${JSON.stringify(includeAll)}) {
@@ -247,100 +253,76 @@ export async function handleFlowDownloadImages(args) {
       }
     }
     return results;
-  })()`;
+  })()`
+}
+
+/** 워터마크를 지운다. 파일마다 python을 새로 띄우면 장당 약 1초가 더 걸려 한 번에 넘긴다. */
+async function removeWatermarks(files, deleteOriginal) {
+  try {
+    const res = await runWatermarkRemover(files.map(f => f.path), false, deleteOriginal);
+    const list = Array.isArray(res?.results) ? res.results : [];
+    return files.map((f, i) => ({ name: f.name, path: f.path, result: list[i] ?? res }));
+  } catch (err) {
+    return files.map(f => ({ name: f.name, path: f.path, error: err.message }));
+  }
+}
+
+export async function handleFlowDownloadImages(args) {
+  const ws = await getActiveWs();
+  const naming = readNaming(args, "Flow_Image");
+  const limit = Math.max(1, Math.min(200, Math.round(Number(args?.limit) || 50)));
+  const deleteOriginal = args?.deleteOriginal !== false; // 기본값 true (워터마크 원본 삭제)
+  const includeAll = args?.includeAll === true; // 상세 편집 화면에서도 전체 레일 이미지 다운로드 시 true
+  const skipWatermarkRemoval = args?.skipWatermarkRemoval === true;
+  ensureDownloadsDir();
 
   const evalRes = await sendCdp(ws, "Runtime.evaluate", {
-    expression: extractScript,
+    expression: buildImageExtractScript(limit, includeAll),
     returnByValue: true,
     awaitPromise: true
   }, Math.min(180000, 20000 + limit * 2000));
 
   const extracted = evalRes?.result?.value || [];
   if (!Array.isArray(extracted) || extracted.length === 0) {
-    return {
-      content: [{
-        type: "text",
-        text: JSON.stringify({ status: "warning", message: "다운로드할 고화질 이미지를 화면에서 찾지 못했습니다." }, null, 2)
-      }]
-    };
+    return jsonReply({ status: "warning", message: "다운로드할 고화질 이미지를 화면에서 찾지 못했습니다." });
   }
 
   const downloadedFiles = [];
-
-  // 2. 에이전트가 설정한 파일명으로 다운로드 폴더에 저장
   for (const item of extracted) {
     if (!item.b64) continue;
-    
-    let fname = "";
-    const basePrefix = filename ? filename.replace(/\.[^.\\/]+$/, "") : prefix;
-    if (extracted.length === 1 && filename) {
-      fname = filename;
-    } else if (filenames && filenames[item.index]) {
-      fname = filenames[item.index];
-    } else if (useTimestamp) {
-      fname = `${basePrefix}_${Date.now()}_${item.index + 1}.png`;
-    } else {
-      // 난수 없이 직관적인 연번 파일명 (예: BAD_APPLE_01.png)
-      fname = nextNumberedName(DOWNLOADS_DIR, basePrefix, item.index + 1, ".png");
-    }
-
-    fname = safeFileName(fname);
-    if (!fname.toLowerCase().endsWith(".png")) fname += ".png";
-
-    const chosen = !args?.autoNamed && Boolean((extracted.length === 1 && filename) || filenames[item.index]);
-    fname = await saveDownload(DOWNLOADS_DIR, fname, Buffer.from(item.b64, "base64"), chosen, downloadedFiles.map(f => f.name));
-    const fullPath = join(DOWNLOADS_DIR, fname);
+    const { name, chosen } = pickFileName(naming, item.index, extracted.length, ".png");
+    // autoNamed: 다른 도구가 지은 이름이라 같은 이름이 있으면 덮어쓰지 않고 번호를 붙인다
+    const saved = await saveDownload(DOWNLOADS_DIR, name, Buffer.from(item.b64, "base64"), !args?.autoNamed && chosen, downloadedFiles.map(f => f.name));
     downloadedFiles.push({
-      path: fullPath,
-      name: fname,
+      path: join(DOWNLOADS_DIR, saved),
+      name: saved,
       width: item.width,
       height: item.height,
       transparentRatio: item.transparentRatio ?? 0
     });
   }
 
-  // 3. 워터마크 인페인팅 복원 스크립트 실행 (워터마크 원본 사진 자동 삭제).
-  // 예전에는 파일마다 python을 새로 띄웠다(장당 ~1초 기동). 이제 한 번에 넘긴다.
   if (downloadedFiles.length === 0) {
     const errors = extracted.filter(e => e.error).map(e => `[${e.index}] ${e.error}`);
-    return {
-      content: [{
-        type: "text",
-        text: JSON.stringify({
-          status: "warning",
-          message: "화면에서 이미지를 추출했으나 저장 가능한 이미지 데이터가 없습니다.",
-          extractedCount: extracted.length,
-          errors: errors.length > 0 ? errors : undefined
-        }, null, 2)
-      }]
-    };
+    return jsonReply({
+      status: "warning",
+      message: "화면에서 이미지를 추출했으나 저장 가능한 이미지 데이터가 없습니다.",
+      extractedCount: extracted.length,
+      errors: errors.length > 0 ? errors : undefined
+    });
   }
 
-  let inpaintResults = [];
-  if (!skipWatermarkRemoval) {
-    try {
-      const res = await runWatermarkRemover(downloadedFiles.map(f => f.path), false, deleteOriginal);
-      const list = Array.isArray(res?.results) ? res.results : [];
-      inpaintResults = downloadedFiles.map((f, i) => ({ name: f.name, path: f.path, result: list[i] ?? res }));
-    } catch (err) {
-      inpaintResults = downloadedFiles.map(f => ({ name: f.name, path: f.path, error: err.message }));
-    }
-  }
+  const inpaintResults = skipWatermarkRemoval ? [] : await removeWatermarks(downloadedFiles, deleteOriginal);
 
-  return {
-    content: [{
-      type: "text",
-      text: JSON.stringify({
-        status: "success",
-        message: skipWatermarkRemoval
-          ? `${downloadedFiles.length}장의 이미지를 다운로드했습니다 (워터마크 제거 생략).`
-          : `${downloadedFiles.length}장의 이미지를 에이전트가 지정한 파일명으로 다운로드하고 워터마크 인페인팅 복원을 완료했습니다.`,
-        downloadsDir: DOWNLOADS_DIR,
-        downloadedCount: downloadedFiles.length,
-        savedFiles: downloadedFiles.map(d => d.name),
-        fileDetails: downloadedFiles,
-        inpaintResults
-      }, null, 2)
-    }]
-  };
+  return jsonReply({
+    status: "success",
+    message: skipWatermarkRemoval
+      ? `${downloadedFiles.length}장의 이미지를 다운로드했습니다 (워터마크 제거 생략).`
+      : `${downloadedFiles.length}장의 이미지를 에이전트가 지정한 파일명으로 다운로드하고 워터마크 인페인팅 복원을 완료했습니다.`,
+    downloadsDir: DOWNLOADS_DIR,
+    downloadedCount: downloadedFiles.length,
+    savedFiles: downloadedFiles.map(d => d.name),
+    fileDetails: downloadedFiles,
+    inpaintResults
+  });
 }

@@ -331,6 +331,16 @@ export async function handleFlowClick(args) {
   };
 }
 
+/** 도구의 답이 { success: false }이면 그 이유를, 아니면 null을 돌려준다. */
+export function replyError(reply) {
+  try {
+    const body = JSON.parse(reply.content[0].text);
+    return body.success === false ? body.error || "알 수 없는 실패" : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function handleFlowType(args) {
   const { selector, text, submit = false, sanitizePolicy = false } = args;
   if (!text) throw new Error("text 매개변수가 필요합니다.");
@@ -377,15 +387,16 @@ export async function handleFlowType(args) {
     returnByValue: true
   });
 
-  if (submit) {
+  let payload = res?.result?.value ?? { success: false, error: "프롬프트 입력 스크립트가 답하지 않았습니다." };
+  // 입력에 실패했는데 생성을 누르면 상자에 남아 있던 예전 프롬프트로 크레딧을 쓴다
+  if (submit && payload.success) {
     await new Promise(r => setTimeout(r, 200));
-    await handleFlowClick({ selector: '[aria-label="생성 시작"], button[aria-label*="Generate"], button[aria-label*="Start generating"]' });
+    const click = await handleFlowClick({ selector: '[aria-label="생성 시작"], button[aria-label*="Generate"], button[aria-label*="Start generating"]' });
+    if (replyError(click)) {
+      payload = { ...payload, success: false, error: "프롬프트는 입력했지만 '생성 시작' 버튼을 찾지 못해 생성하지 않았습니다." };
+    }
   }
-
-  const payload = res?.result?.value || res;
-  if (sanitizedTerms.length > 0 && payload && typeof payload === "object") {
-    payload.sanitizedTerms = sanitizedTerms;
-  }
+  if (sanitizedTerms.length > 0) payload.sanitizedTerms = sanitizedTerms;
 
   return {
     content: [{

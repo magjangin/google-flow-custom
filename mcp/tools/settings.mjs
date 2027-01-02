@@ -43,49 +43,33 @@ export async function attachReferenceAssets(names) {
   return results;
 }
 
-export async function handleFlowConfigureSettings(args = {}) {
-  const {
-    mode,
-    videoSource,
-    aspectRatio,
-    resolution,
-    thinkingLevel,
-    count,
-    model
-  } = args;
+const RESOLUTION_LABELS = { "1K": "1K", "2K": "2K", "360P": "360p", "720P": "720p" };
+const THINKING_LABELS = { low: "낮음", "낮음": "낮음", medium: "보통", "보통": "보통", high: "높음", "높음": "높음" };
+const MODE_LABELS = { image: "이미지", video: "동영상" };
+const VIDEO_SOURCE_LABELS = { frames: "프레임", ingredients: "소재" };
 
-  const ws = await getActiveWs();
+const labelOf = (table, key) => (typeof key === "string" && Object.hasOwn(table, key) ? [table[key]] : []);
+const trimmed = (value) => (value ? String(value).trim() : "");
 
-  const modeRadios = [];
-  if (mode === "image") modeRadios.push("이미지");
-  else if (mode === "video") modeRadios.push("동영상");
+/** 생성 개수(1~4)를 화면의 버튼 이름(x1~x4)으로 바꾼다. 숫자가 아니면 건드리지 않는다. */
+function countLabel(count) {
+  if (count === undefined || count === null || !Number.isFinite(Number(count))) return [];
+  return [`x${Math.max(1, Math.min(4, Math.round(Number(count))))}`];
+}
 
-  const postModelRadios = [];
-  if (videoSource === "frames") postModelRadios.push("프레임");
-  else if (videoSource === "ingredients") postModelRadios.push("소재");
+/** 모델을 고른 뒤에 눌러야 하는 버튼 이름들(모델에 따라 1K/2K 같은 버튼이 새로 나온다). */
+function postModelLabels({ videoSource, resolution, thinkingLevel, count }) {
+  return [
+    ...labelOf(VIDEO_SOURCE_LABELS, videoSource),
+    ...labelOf(RESOLUTION_LABELS, trimmed(resolution).toUpperCase()),
+    ...labelOf(THINKING_LABELS, trimmed(thinkingLevel).toLowerCase()),
+    ...countLabel(count)
+  ];
+}
 
-  const normRatio = aspectRatio ? String(aspectRatio).trim() : null;
-
-  const normRes = resolution ? String(resolution).trim().toUpperCase() : "";
-  if (normRes === "1K") postModelRadios.push("1K");
-  else if (normRes === "2K") postModelRadios.push("2K");
-  else if (normRes === "360P") postModelRadios.push("360p");
-  else if (normRes === "720P") postModelRadios.push("720p");
-
-  const normThink = thinkingLevel ? String(thinkingLevel).trim().toLowerCase() : "";
-  if (normThink === "low" || normThink === "낮음") postModelRadios.push("낮음");
-  else if (normThink === "medium" || normThink === "보통") postModelRadios.push("보통");
-  else if (normThink === "high" || normThink === "높음") postModelRadios.push("높음");
-
-  if (count !== undefined && count !== null) {
-    const rawCount = Number(count);
-    if (Number.isFinite(rawCount)) {
-      const n = Math.max(1, Math.min(4, Math.round(rawCount)));
-      postModelRadios.push(`x${n}`);
-    }
-  }
-
-  const script = `(async () => {
+/** 설정 창을 열어 모드 → 모델 → 화면 비율 → 나머지 순서로 맞추는 스크립트. */
+function buildSettingsScript({ modeRadios, postModelRadios, model, normRatio }) {
+  return `(async () => {
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const trigger = document.querySelector('button[aria-label="설정 트리거"]') || document.querySelector('button.settings-trigger-button');
     if (!trigger) return { success: false, error: '설정 트리거 버튼을 찾을 수 없습니다.' };
@@ -226,9 +210,17 @@ export async function handleFlowConfigureSettings(args = {}) {
       currentSummary: (trigger.innerText || '').trim().replace(/\\s+/g, ' ')
     };
   })()`;
+}
 
+export async function handleFlowConfigureSettings(args = {}) {
+  const ws = await getActiveWs();
   const res = await sendCdp(ws, "Runtime.evaluate", {
-    expression: script,
+    expression: buildSettingsScript({
+      modeRadios: labelOf(MODE_LABELS, args.mode),
+      postModelRadios: postModelLabels(args),
+      model: args.model,
+      normRatio: args.aspectRatio ? String(args.aspectRatio).trim() : null
+    }),
     returnByValue: true,
     awaitPromise: true
   });

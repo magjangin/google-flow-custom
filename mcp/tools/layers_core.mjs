@@ -2,6 +2,8 @@ import { detectPolicyBlock } from "../safety.mjs";
 import { getActiveWs, sendCdp, detectLayerTaskState } from "../lib/cdp.mjs";
 
 // ================= Layer Separation & Segment Editing (Nano Banana 3) =================
+import { handleFlowClick, replyError } from "./basic.mjs";
+import { handleFlowDownloadImages } from "./downloads.mjs";
 
 /**
  * 16진수 색상 코드를 #RRGGBB 형식으로 정규화하고 유효성을 검증한다.
@@ -451,4 +453,53 @@ export async function waitForLayerActionComplete(ws, { initialHistSrc = "", time
   }
 
   return { completed: false, timedOut: true, waitedMs: Date.now() - start, snapshot: lastSnapshot };
+}
+
+export const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+/** 편집 기록의 맨 위 이미지 주소. 작업이 끝났는지는 이 주소가 바뀌었는지로 안다. */
+export async function readHistorySrc(ws) {
+  const res = await sendCdp(ws, "Runtime.evaluate", {
+    expression: `(document.querySelector('flow-editor-history-step-image img')?.src || '')`,
+    returnByValue: true
+  });
+  return res?.result?.value || "";
+}
+
+/** 화면 스크립트를 돌려 { ok: true }가 아니면 멈춘다. */
+export async function evaluateStep(ws, expression, fallbackError) {
+  const res = await sendCdp(ws, "Runtime.evaluate", { expression, returnByValue: true });
+  const value = res?.result?.value;
+  if (!value?.ok) throw new Error(value?.error || fallbackError);
+  return value;
+}
+
+/**
+ * 꼭 눌려야 다음으로 갈 수 있는 버튼을 누른다. handleFlowClick은 버튼을 못 찾아도 { success: false }로 답할 뿐이라,
+ * 그대로 두면 아무것도 안 한 작업이 성공으로 나간다.
+ */
+export async function clickStep(selector, what) {
+  const reply = await handleFlowClick({ selector });
+  if (replyError(reply)) throw new Error(`${what} 버튼을 찾지 못해 작업을 멈췄습니다.`);
+  return reply;
+}
+
+/** 작업이 끝날 때까지 기다릴 시간(5초~3분, 기본 90초). */
+export function actionTimeout(timeoutMs) {
+  return Math.min(Math.max(Number(timeoutMs) || 90000, 5000), 180000);
+}
+
+/** 화면의 결과 이미지 한 장을 받아 그 답을 객체로 돌려준다. */
+export async function downloadResultImage(options) {
+  const reply = await handleFlowDownloadImages({ ...options, limit: 1 });
+  try {
+    return JSON.parse(reply.content[0].text);
+  } catch {
+    return reply;
+  }
+}
+
+export function actionStatus(waitResult) {
+  if (waitResult?.policyBlocked) return "policy_blocked";
+  return waitResult?.timedOut ? "timeout" : "success";
 }

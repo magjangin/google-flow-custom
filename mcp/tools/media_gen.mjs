@@ -1,6 +1,14 @@
 import { sanitizePolicyTerms } from "../safety.mjs";
-import { handleFlowType, handleFlowUploadMedia } from "./basic.mjs";
+import { handleFlowType, handleFlowUploadMedia, replyError } from "./basic.mjs";
 import { attachReferenceAssets, handleFlowConfigureSettings } from "./settings.mjs";
+
+/** Flow 창을 다루는 함수들. 점검 스크립트는 여기에 대역을 넣어 창·크레딧 없이 돌린다. */
+const FLOW = {
+  configure: handleFlowConfigureSettings,
+  attach: attachReferenceAssets,
+  type: handleFlowType,
+  upload: handleFlowUploadMedia
+};
 
 export const DEFAULT_KOREAN_DIALOGUE_POOL = [
   "와, 이 바람 진짜 기분 좋다!",
@@ -105,7 +113,7 @@ export function resolveImageGenerationPlan({
  * - composite: 기본 16:9 x4 (4장)
  * - rhythm_jacket: 기본 16:9 x4 + 1:1 x4 (직사각형 4장 + 정사각형 4장, 총 8장)
  */
-export async function handleFlowGenerateImage(args = {}) {
+export async function handleFlowGenerateImage(args = {}, flow = FLOW) {
   const {
     prompt,
     taskType = "composite",
@@ -139,7 +147,7 @@ export async function handleFlowGenerateImage(args = {}) {
   let assetsToAttach = Array.isArray(referenceAssets) ? [...referenceAssets] : [];
 
   if (Array.isArray(files) && files.length > 0) {
-    const uploadRes = await handleFlowUploadMedia({ files, neutralNames, stripMetadata });
+    const uploadRes = await flow.upload({ files, neutralNames, stripMetadata });
     const parsed = JSON.parse(uploadRes.content[0].text);
     uploadedAssets = parsed.uploadedAssets || [];
     if (assetsToAttach.length === 0) {
@@ -148,10 +156,11 @@ export async function handleFlowGenerateImage(args = {}) {
     await new Promise(r => setTimeout(r, 1500));
   }
 
+  let failure = null;
   const batchResults = [];
   for (let idx = 0; idx < plan.batches.length; idx++) {
     const batch = plan.batches[idx];
-    const settingsRes = await handleFlowConfigureSettings({
+    const settingsRes = await flow.configure({
       mode: "image",
       model,
       resolution,
@@ -163,10 +172,10 @@ export async function handleFlowGenerateImage(args = {}) {
 
     let attachedAssets = [];
     if (assetsToAttach.length > 0) {
-      attachedAssets = await attachReferenceAssets(assetsToAttach);
+      attachedAssets = await flow.attach(assetsToAttach);
     }
 
-    const typeRes = await handleFlowType({
+    const typeRes = await flow.type({
       selector: ".ProseMirror",
       text: finalPrompt,
       submit,
@@ -180,6 +189,8 @@ export async function handleFlowGenerateImage(args = {}) {
       attachedAssets,
       flowTypeResult: typeRes
     });
+    failure = replyError(typeRes);
+    if (failure) break;
 
     if (submit && idx < plan.batches.length - 1) {
       await new Promise(r => setTimeout(r, 1500));
@@ -191,10 +202,12 @@ export async function handleFlowGenerateImage(args = {}) {
     content: [{
       type: "text",
       text: JSON.stringify({
-        status: "success",
-        message: submit
-          ? `[${plan.taskType === "rhythm_jacket" ? "리듬게임 자켓" : "이미지 합성"}] ${ratioSummary} (총 ${plan.totalCount}장) 생성을 시작했습니다.`
-          : `[${plan.taskType === "rhythm_jacket" ? "리듬게임 자켓" : "이미지 합성"}] 설정 및 프롬프트 입력을 완료했습니다 (${ratioSummary}).`,
+        status: failure ? "error" : "success",
+        message: `[${plan.taskType === "rhythm_jacket" ? "리듬게임 자켓" : "이미지 합성"}] ` + (failure
+          ? `${batchResults.length}번째 묶음(${batchResults.at(-1).aspectRatio})에서 멈췄습니다: ${failure}`
+          : submit
+            ? `${ratioSummary} (총 ${plan.totalCount}장) 생성을 시작했습니다.`
+            : `설정 및 프롬프트 입력을 완료했습니다 (${ratioSummary}).`),
         taskType: plan.taskType,
         countPerBatch: plan.countPerBatch,
         totalCount: plan.totalCount,
@@ -210,7 +223,7 @@ export async function handleFlowGenerateImage(args = {}) {
 /**
  * (선택) 로컬 이미지 업로드 + 소재 칩 첨부 + 동영상 4개(기본) 설정 + 한국어 대사 80% 확률 프롬프트 생성 및 제출
  */
-export async function handleFlowGenerateVideo(args = {}) {
+export async function handleFlowGenerateVideo(args = {}, flow = FLOW) {
   const {
     prompt,
     files,
@@ -235,7 +248,7 @@ export async function handleFlowGenerateVideo(args = {}) {
   let assetsToAttach = Array.isArray(referenceAssets) ? [...referenceAssets] : [];
 
   if (Array.isArray(files) && files.length > 0) {
-    const uploadRes = await handleFlowUploadMedia({ files, neutralNames, stripMetadata });
+    const uploadRes = await flow.upload({ files, neutralNames, stripMetadata });
     const parsed = JSON.parse(uploadRes.content[0].text);
     uploadedAssets = parsed.uploadedAssets || [];
     if (assetsToAttach.length === 0) {
@@ -244,7 +257,7 @@ export async function handleFlowGenerateVideo(args = {}) {
     await new Promise(r => setTimeout(r, 1500));
   }
 
-  const settingsRes = await handleFlowConfigureSettings({
+  const settingsRes = await flow.configure({
     mode: "video",
     videoSource,
     aspectRatio,
@@ -256,7 +269,7 @@ export async function handleFlowGenerateVideo(args = {}) {
 
   let attachedAssets = [];
   if (assetsToAttach.length > 0) {
-    attachedAssets = await attachReferenceAssets(assetsToAttach);
+    attachedAssets = await flow.attach(assetsToAttach);
   }
 
   const promptBuild = buildVideoPrompt({
@@ -269,20 +282,21 @@ export async function handleFlowGenerateVideo(args = {}) {
     sanitizePolicy
   });
 
-  await handleFlowType({
+  const typeRes = await flow.type({
     text: promptBuild.finalPrompt,
     submit,
     sanitizePolicy: false
   });
+  const failure = replyError(typeRes);
 
   return {
     content: [{
       type: "text",
       text: JSON.stringify({
-        status: "success",
-        message: submit
+        status: failure ? "error" : "success",
+        message: failure ?? (submit
           ? `동영상 ${count}개 생성을 시작했습니다. (한국어 대사 포함: ${promptBuild.includeDialogue ? "예" : "아니오"}, 확률: ${Math.round(promptBuild.koreanDialogueChance * 100)}%)`
-          : "동영상 프롬프트 및 설정 입력을 완료했습니다.",
+          : "동영상 프롬프트 및 설정 입력을 완료했습니다."),
         settings: settingsInfo,
         uploadedAssets,
         attachedAssets,
